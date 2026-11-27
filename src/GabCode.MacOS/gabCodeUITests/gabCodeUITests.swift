@@ -547,6 +547,34 @@ final class gabCodeUITests: XCTestCase {
     }
 
     @MainActor
+    func testAutoHideRevealPinAndResetRemainAccessible() throws {
+        let fixture = try makeWorkspaceFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        app.launchArguments.append(fixture.descriptor.path)
+        app.launch()
+        let menu = app.menuButtons["navigation-dock-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 12))
+        menu.click()
+        app.menuItems["Unpin"].click()
+        let tab = app.buttons["Reveal Worktrees"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 5), app.debugDescription)
+        tab.click()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.click()
+        app.menuItems["Dismiss"].click()
+        XCTAssertTrue(tab.waitForExistence(timeout: 5))
+        tab.click()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.click()
+        app.menuItems["Pin"].click()
+        XCTAssertFalse(tab.exists)
+        menu.click()
+        app.menuItems["Reset Layout"].click()
+        XCTAssertTrue(app.buttons["refresh-change-review"].exists)
+        XCTAssertTrue(app.staticTexts["terminal-directory-path"].exists)
+    }
+
+    @MainActor
     func testCloseWithoutWorkspaceDoesNotOfferTerminalCleanup() throws {
         app.launch()
         XCTAssertTrue(app.buttons["open-workspace"].waitForExistence(timeout: 5))
