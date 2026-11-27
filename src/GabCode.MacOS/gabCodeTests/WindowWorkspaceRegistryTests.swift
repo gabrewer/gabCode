@@ -83,6 +83,23 @@ final class WindowWorkspaceRegistryTests: XCTestCase {
         XCTAssertTrue(registry.focusedPresentation === second)
     }
 
+    func testOwnedChildRoutesToCorrectWorkspace() throws {
+        let registry = WindowWorkspaceRegistry()
+        let firstWindow = NSWindow()
+        let secondWindow = NSWindow()
+        let child = NSWindow()
+        let first = try presentation()
+        let second = try presentation()
+        registry.register(first, for: firstWindow)
+        registry.register(second, for: secondWindow)
+        firstWindow.addChildWindow(child, ordered: .above)
+        defer { firstWindow.removeChildWindow(child) }
+        XCTAssertTrue(registry.presentation(for: child) === first)
+        registry.focus(child)
+        XCTAssertTrue(registry.focusedPresentation === first)
+        XCTAssertTrue(registry.presentation(for: secondWindow) === second)
+    }
+
     func testWorkspaceActionsStayInCurrentWindowOnlyWhenItIsEmpty() {
         XCTAssertFalse(WorkspaceWindowRouting.opensSeparateWindow(hasActiveProject: false))
         XCTAssertTrue(WorkspaceWindowRouting.opensSeparateWindow(hasActiveProject: true))

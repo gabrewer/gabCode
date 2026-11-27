@@ -86,7 +86,8 @@ struct TerminalWorkspaceView: View {
                 .frame(minHeight: 140, idealHeight: 195)
             }
         }
-        .frame(minWidth: WorkspaceWindowLayout.terminalMinimumWidth, minHeight: WorkspaceWindowLayout.minimumHeight)
+        // The enclosing workspace reserves the remainder for optional bottom docking.
+        .frame(minWidth: WorkspaceWindowLayout.terminalMinimumWidth, minHeight: 440)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("terminal-workspace")
         .onChange(of: isActive) { _, active in

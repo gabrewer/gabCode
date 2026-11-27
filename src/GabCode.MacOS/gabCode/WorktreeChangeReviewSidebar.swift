@@ -16,7 +16,6 @@ struct WorktreeChangeReviewSidebar: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Changes & History").font(.headline)
                 Spacer()
                 if coordinator.isLoading { ProgressView().controlSize(.small).accessibilityLabel("Refreshing change review") }
                 Button { coordinator.requestRefresh(explicit: true) } label: { Image(systemName: "arrow.clockwise") }
@@ -60,10 +59,7 @@ struct WorktreeChangeReviewSidebar: View {
                 }
             }
         }
-        .frame(minWidth: WorkspaceWindowLayout.reviewMinimumWidth,
-               idealWidth: WorkspaceWindowLayout.reviewIdealWidth,
-               maxWidth: WorkspaceWindowLayout.reviewIdealWidth,
-               maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("change-review-sidebar")
         .onChange(of: coordinator.snapshot?.head) { _, _ in

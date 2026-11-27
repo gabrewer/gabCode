@@ -520,6 +520,33 @@ final class gabCodeUITests: XCTestCase {
     }
 
     @MainActor
+    func testDockPanelControlsPreserveLiveWorkspace() throws {
+        let fixture = try makeWorkspaceFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        app.launchArguments.append(fixture.descriptor.path)
+        app.launch()
+        let terminal = app.staticTexts["terminal-directory-path"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 12))
+        let navigationMenu = app.menuButtons["navigation-dock-menu"]
+        XCTAssertTrue(navigationMenu.waitForExistence(timeout: 5))
+        navigationMenu.click()
+        app.menuItems["Dock Right"].click()
+        XCTAssertTrue(app.buttons["refresh-change-review"].exists)
+        XCTAssertEqual(terminal.value as? String, fixture.primary.path)
+        let reviewMenu = app.menuButtons["review-dock-menu"]
+        XCTAssertTrue(reviewMenu.waitForExistence(timeout: 5))
+        reviewMenu.click()
+        app.menuItems["Float"].click()
+        XCTAssertTrue(app.windows["Changes & History"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["refresh-change-review"].exists)
+        XCTAssertEqual(terminal.value as? String, fixture.primary.path)
+        app.windows["Changes & History"].buttons[XCUIIdentifierCloseWindow].click()
+        XCTAssertTrue(reviewMenu.waitForExistence(timeout: 5), "Closing a float redocks it")
+        XCTAssertTrue(app.buttons["refresh-change-review"].exists)
+        XCTAssertEqual(terminal.value as? String, fixture.primary.path)
+    }
+
+    @MainActor
     func testCloseWithoutWorkspaceDoesNotOfferTerminalCleanup() throws {
         app.launch()
         XCTAssertTrue(app.buttons["open-workspace"].waitForExistence(timeout: 5))
