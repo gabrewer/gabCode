@@ -45,6 +45,20 @@ final class DockPanelHostTests: XCTestCase {
         XCTAssertNil(weakManager)
     }
 
+    func testRevealMonitorDoesNotConsumeEscapeFromAnotherWindow() throws {
+        let owner = NSWindow(); owner.isReleasedWhenClosed = false
+        let other = NSWindow(); other.isReleasedWhenClosed = false
+        defer { owner.close(); other.close() }
+        let host = DockPanelHost()
+        host.configure(owner: owner, workspace: URL(fileURLWithPath: "/tmp/focus-\(UUID()).gabcode-workspace"), defaults: .standard)
+        host.setPinned(false, panel: .navigation)
+        host.reveal(.navigation)
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: other.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        NSApp.sendEvent(event)
+        XCTAssertTrue(host.isPanelVisible(.navigation), "Another workspace must not dismiss this reveal")
+        host.ownerClosed()
+    }
+
     func testTwoWindowsSaveOnlyTheirOwnSnapshotOnClose() throws {
         let suite = "dock-two-window-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -64,6 +78,26 @@ final class DockPanelHostTests: XCTestCase {
         let loaded = DockPanelLayoutStore(defaults: defaults).load(workspace: workspace, screens: [])
         XCTAssertEqual(loaded.navigation.edge, .left)
         XCTAssertEqual(loaded.review.edge, .left)
+    }
+
+    func testAutoHideRequiresFreshRevealAndPinKeepsPanelOpen() {
+        let owner = NSWindow(); owner.isReleasedWhenClosed = false
+        defer { owner.close() }
+        let host = DockPanelHost()
+        host.configure(owner: owner, workspace: URL(fileURLWithPath: "/tmp/autohide-\(UUID()).gabcode-workspace"), defaults: .standard)
+        host.setPinned(false, panel: .navigation)
+        XCTAssertFalse(host.isPanelVisible(.navigation))
+        XCTAssertTrue(host.isPanelVisible(.review))
+        host.reveal(.navigation)
+        XCTAssertTrue(host.isPanelVisible(.navigation))
+        host.dismiss(.navigation)
+        XCTAssertFalse(host.isPanelVisible(.navigation))
+        host.reveal(.navigation)
+        host.setPinned(true, panel: .navigation)
+        XCTAssertFalse(host.revealed.contains(.navigation), "Pin clears temporary monitoring")
+        XCTAssertTrue(host.isPanelVisible(.navigation))
+        host.dismiss(.navigation)
+        XCTAssertTrue(host.isPanelVisible(.navigation))
     }
 
     func testCancelAndSharedEdgeMovesDoNotMutateOtherPanel() {

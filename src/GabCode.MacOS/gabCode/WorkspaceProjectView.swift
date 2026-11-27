@@ -270,15 +270,27 @@ struct WorkspaceProjectView: View {
             let size = CGFloat(panels.map { docking.state($0).size }.max() ?? 240)
             if edge == .bottom {
                 HStack(spacing: 1) {
-                    ForEach(panels, id: \.self) { dockPanel($0) }
-                }.frame(height: min(175, max(155, size * 0.65)))
+                    ForEach(panels, id: \.self) { dockedPanelOrTab($0) }
+                }.frame(height: panels.contains(where: { docking.isPanelVisible($0) }) ? min(175, max(155, size * 0.65)) : 30)
             } else {
                 let other = DockPanelID.allCases.first { docking.state($0).edge == (edge == .left ? .right : .left) }
                 let minOwn = panels.map(\.minimumWidth).max() ?? 190
                 let allowed = other == nil ? 490 : edge == .left ? 300 : 290
                 VStack(spacing: 1) {
-                    ForEach(panels, id: \.self) { dockPanel($0) }
-                }.frame(width: min(CGFloat(allowed), max(minOwn, size)))
+                    ForEach(panels, id: \.self) { dockedPanelOrTab($0) }
+                }.frame(width: panels.contains(where: { docking.isPanelVisible($0) }) ? min(CGFloat(allowed), max(minOwn, size)) : 150)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func dockedPanelOrTab(_ panel: DockPanelID) -> some View {
+        if docking.state(panel).pinned {
+            dockPanel(panel)
+        } else {
+            VStack(spacing: 0) {
+                DockEdgeControl(manager: docking, panel: panel).frame(height: 28)
+                if docking.isPanelVisible(panel) { dockPanel(panel) }
             }
         }
     }
@@ -301,6 +313,14 @@ struct WorkspaceProjectView: View {
                         Button("Dock Right") { docking.dock(panel, edge: .right) }
                         Button("Dock Bottom") { docking.dock(panel, edge: .bottom) }
                         Button("Float") { docking.float(panel) }
+                        if docking.state(panel).edge != .floating {
+                            Button(docking.state(panel).pinned ? "Unpin" : "Pin") {
+                                docking.setPinned(!docking.state(panel).pinned, panel: panel)
+                            }
+                            if !docking.state(panel).pinned {
+                                Button("Dismiss") { docking.dismiss(panel, restoreFocus: true) }
+                            }
+                        }
                         Divider()
                         Button("Increase Size") { docking.resize(panel, by: 24) }
                         Button("Decrease Size") { docking.resize(panel, by: -24) }

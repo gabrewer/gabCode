@@ -13,6 +13,10 @@ extension DockPanelID: CaseIterable {
 final class DockPanelHost: ObservableObject {
     @Published private(set) var layout = DockPanelLayout.defaultLayout
     @Published private(set) var preview: DockPanelEdge?
+    @Published private(set) var revealed: Set<DockPanelID> = []
+    private var focusMonitor: Any?
+    private var edgeControls: [DockPanelID: WeakDockView] = [:]
+    private var pendingEdgeFocus: DockPanelID?
     private var hosts: [DockPanelID: NSHostingView<AnyView>] = [:]
     private var windows: [DockPanelID: DockFloatWindow] = [:]
     private weak var owner: NSWindow?
@@ -44,6 +48,81 @@ final class DockPanelHost: ObservableObject {
         host.sizingOptions = []
         hosts[panel] = host
         return host
+    }
+
+    func isPanelVisible(_ panel: DockPanelID) -> Bool {
+        state(panel).edge == .floating || state(panel).pinned || revealed.contains(panel)
+    }
+
+    func setPinned(_ pinned: Bool, panel: DockPanelID) {
+        guard !closing, state(panel).edge != .floating else { return }
+        if !pinned { pendingEdgeFocus = panel }
+        layout.setPinned(pinned, panel: panel)
+        dismiss(panel)
+    }
+
+    func reveal(_ panel: DockPanelID) {
+        guard !closing, !state(panel).pinned, state(panel).edge != .floating else { return }
+        revealed.insert(panel)
+        installFocusMonitor()
+    }
+
+    func dismiss(_ panel: DockPanelID, restoreFocus: Bool = false) {
+        revealed.remove(panel)
+        if revealed.isEmpty, let focusMonitor { NSEvent.removeMonitor(focusMonitor); self.focusMonitor = nil }
+        if restoreFocus {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let view = self.edgeControls[panel]?.view else { return }
+                self.owner?.makeFirstResponder(view)
+            }
+        }
+    }
+
+    func registerEdgeControl(_ view: NSView, panel: DockPanelID) {
+        edgeControls[panel] = WeakDockView(view)
+        guard pendingEdgeFocus == panel else { return }
+        pendingEdgeFocus = nil
+        DispatchQueue.main.async { [weak self, weak view] in
+            guard let self, let view, view.window === self.owner, !self.state(panel).pinned else { return }
+            self.owner?.makeFirstResponder(view)
+        }
+    }
+
+    private func isFocusInPanel(_ responder: NSView, panel: DockPanelID) -> Bool {
+        if edgeControls[panel]?.view === responder { return true }
+        guard let host = hosts[panel] else { return false }
+        return responder === host || responder.isDescendant(of: host)
+    }
+
+    private func installFocusMonitor() {
+        guard focusMonitor == nil else { return }
+        focusMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+            guard let self, !self.revealed.isEmpty, self.drag == nil, let owner = self.owner,
+                  event.window === owner, owner.attachedSheet == nil else { return event }
+            if event.type == .keyDown && event.keyCode == 53 {
+                guard let responder = owner.firstResponder as? NSView,
+                      let panel = self.revealed.first(where: { self.isFocusInPanel(responder, panel: $0) }) else { return event }
+                self.dismiss(panel, restoreFocus: true)
+                return nil
+            }
+            if event.type == .leftMouseDown, let window = event.window, window === self.owner {
+                for panel in Array(self.revealed) {
+                    let views = [self.hosts[panel], self.edgeControls[panel]?.view].compactMap { $0 }
+                    if !views.contains(where: { $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) }) {
+                        DispatchQueue.main.async { [weak self] in self?.dismiss(panel) }
+                    }
+                }
+            } else if event.type == .keyDown && event.keyCode == 48 {
+                DispatchQueue.main.async { [weak self] in self?.dismissIfFocusLeft() }
+            }
+            return event
+        }
+    }
+
+    private func dismissIfFocusLeft() {
+        guard let owner, owner.attachedSheet == nil, NSApp.currentEvent?.type != .rightMouseDown else { return }
+        guard let responder = owner.firstResponder as? NSView else { return }
+        for panel in Array(revealed) where !isFocusInPanel(responder, panel: panel) { dismiss(panel) }
     }
 
     func dock(_ panel: DockPanelID, edge: DockPanelEdge) {
@@ -97,6 +176,7 @@ final class DockPanelHost: ObservableObject {
         guard !closing else { return }
         closing = true
         cancelDrag()
+        for panel in Array(revealed) { dismiss(panel) }
         var snapshot = layout
         for (panel, window) in windows {
             if panel == .navigation { snapshot.navigation.floatingFrame = window.frame }
@@ -146,6 +226,7 @@ final class DockPanelHost: ObservableObject {
         cancelDrag()
         dismissWindows()
         layout.reset()
+        for panel in Array(revealed) { dismiss(panel) }
         owner?.makeKeyAndOrderFront(nil)
     }
 
@@ -197,6 +278,35 @@ final class DockPanelHost: ObservableObject {
     }
 
     private func dismissWindows() { for panel in DockPanelID.allCases { dismissWindow(panel) } }
+}
+
+@MainActor
+private final class WeakDockView {
+    weak var view: NSView?
+    init(_ view: NSView) { self.view = view }
+}
+
+@MainActor
+struct DockEdgeControl: NSViewRepresentable {
+    let manager: DockPanelHost
+    let panel: DockPanelID
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title: panel.title, target: context.coordinator, action: #selector(Coordinator.reveal))
+        button.setAccessibilityLabel("Reveal \(panel.title)")
+        button.setAccessibilityValue("Collapsed")
+        return button
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(manager: manager, panel: panel) }
+    func updateNSView(_ button: NSButton, context: Context) {
+        button.setAccessibilityValue(manager.isPanelVisible(panel) ? "Revealed" : "Collapsed")
+        manager.registerEdgeControl(button, panel: panel)
+    }
+    final class Coordinator: NSObject {
+        let manager: DockPanelHost
+        let panel: DockPanelID
+        init(manager: DockPanelHost, panel: DockPanelID) { self.manager = manager; self.panel = panel }
+        @objc func reveal() { manager.reveal(panel) }
+    }
 }
 
 @MainActor
