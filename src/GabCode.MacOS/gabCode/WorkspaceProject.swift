@@ -49,6 +49,7 @@ enum WorkspaceProjectSurfaceState: Equatable {
 final class WorkspaceProjectController: ObservableObject {
     @Published private(set) var state: WorkspaceProjectSurfaceState = .empty
     @Published private(set) var activeDescriptor: WorkspaceDescriptor?
+    private(set) var activeDescriptorURL: URL?
     @Published private(set) var projectRoot: URL?
     @Published private(set) var mainBranch: String?
     @Published private(set) var worktrees: [WorktreeNavigationEntry] = []
@@ -205,6 +206,7 @@ final class WorkspaceProjectController: ObservableObject {
             if generation == operationGeneration { openingValidation = nil }
             guard !validationTask.isCancelled, !Task.isCancelled, generation == operationGeneration else { return false }
             try validateGitResult(validation, folder: activeSelection.path)
+            activeDescriptorURL = url.standardizedFileURL
             activeDescriptor = descriptor.resolved(to: activeSelection.path)
             projectRoot = descriptor.projectRoot.standardizedFileURL
             mainBranch = descriptor.mainBranch

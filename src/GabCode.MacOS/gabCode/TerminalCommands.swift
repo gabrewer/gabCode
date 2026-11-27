@@ -92,7 +92,8 @@ struct TerminalWorkspaceCommands: Commands {
 
         CommandGroup(after: .newItem) {
             Button("Refresh Worktrees") {
-                guard let windowNumber = NSApp.keyWindow?.windowNumber else { return }
+                guard let keyWindow = NSApp.keyWindow else { return }
+                let windowNumber = (keyWindow.parent ?? keyWindow).windowNumber
                 NotificationCenter.default.post(name: .gabCodeRefreshWorktrees, object: nil, userInfo: ["windowNumber": windowNumber])
             }
             .keyboardShortcut("r", modifiers: .command)
@@ -116,11 +117,12 @@ struct TerminalWorkspaceCommands: Commands {
         guard WorkspaceWindowRouting.opensSeparateWindow(
             hasActiveProject: WindowWorkspaceRegistry.shared.currentFocusedPresentation() != nil
         ) else {
-            guard let windowNumber = NSApp.keyWindow?.windowNumber else {
+            guard let keyWindow = NSApp.keyWindow else {
                 WorkspaceWindowIntentStore.shared.enqueue(action)
                 openWindow(id: "main")
                 return
             }
+            let windowNumber = (keyWindow.parent ?? keyWindow).windowNumber
             let notification: Notification.Name = action == .open
                 ? .gabCodeOpenWorkspace
                 : .gabCodeCreateWorkspace

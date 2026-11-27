@@ -112,7 +112,8 @@ final class WindowWorkspaceRegistry {
     func presentation(for window: NSWindow?) -> TerminalWorkspacePresentation? {
         prune()
         guard let window else { return nil }
-        return entries.first { $0.window === window }?.selectedPresentation
+        let owner = window.parent ?? window
+        return entries.first { $0.window === owner }?.selectedPresentation
     }
 
     func currentFocusedPresentation() -> TerminalWorkspacePresentation? {

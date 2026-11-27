@@ -1,0 +1,83 @@
+import AppKit
+@testable import gabCode
+import SwiftUI
+import XCTest
+
+@MainActor
+final class DockPanelHostTests: XCTestCase {
+    func testFloatCloseAndOwnerCloseHaveDistinctPersistence() throws {
+        let suite = "dock-host-test-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let owner = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        owner.isReleasedWhenClosed = false
+        defer { owner.close() }
+        let workspace = URL(fileURLWithPath: "/tmp/dock-host.gabcode-workspace")
+        let host = DockPanelHost()
+        host.configure(owner: owner, workspace: workspace, defaults: defaults)
+        let retained = host.host(.review, content: AnyView(Text("Review")))
+        host.float(.review)
+        let floating = try XCTUnwrap(owner.childWindows?.first)
+        XCTAssertTrue(floating.contentView === retained)
+        floating.close()
+        XCTAssertEqual(host.state(.review).edge, .right)
+        host.float(.review)
+        host.ownerClosed()
+        let saved = DockPanelLayoutStore(defaults: defaults).load(workspace: workspace, screens: NSScreen.screens.map(\.visibleFrame))
+        XCTAssertEqual(saved.review.edge, .floating)
+        XCTAssertNotNil(saved.review.floatingFrame)
+        XCTAssertTrue(owner.childWindows?.isEmpty ?? true)
+    }
+
+    func testOwnerCloseReleasesRetainedPanelAndKeyChildRoutesToOwner() throws {
+        let owner = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        owner.isReleasedWhenClosed = false
+        defer { owner.close() }
+        var manager: DockPanelHost? = DockPanelHost()
+        weak var weakManager = manager
+        manager?.configure(owner: owner, workspace: URL(fileURLWithPath: "/tmp/release-\(UUID()).gabcode-workspace"), defaults: .standard)
+        let retained = try XCTUnwrap(manager).host(.review, content: AnyView(Text("Review")))
+        manager?.float(.review)
+        let child = try XCTUnwrap(owner.childWindows?.first)
+        XCTAssertTrue(child.contentView === retained)
+        manager?.ownerClosed()
+        manager = nil
+        XCTAssertNil(weakManager)
+    }
+
+    func testTwoWindowsSaveOnlyTheirOwnSnapshotOnClose() throws {
+        let suite = "dock-two-window-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let workspace = URL(fileURLWithPath: "/tmp/two-windows.gabcode-workspace")
+        let first = NSWindow(); first.isReleasedWhenClosed = false
+        let second = NSWindow(); second.isReleasedWhenClosed = false
+        defer { first.close(); second.close() }
+        let a = DockPanelHost(), b = DockPanelHost()
+        a.configure(owner: first, workspace: workspace, defaults: defaults)
+        b.configure(owner: second, workspace: workspace, defaults: defaults)
+        a.dock(.navigation, edge: .right)
+        b.dock(.review, edge: .left)
+        XCTAssertEqual(a.state(.review).edge, .right)
+        XCTAssertEqual(b.state(.navigation).edge, .left)
+        a.ownerClosed(); b.ownerClosed()
+        let loaded = DockPanelLayoutStore(defaults: defaults).load(workspace: workspace, screens: [])
+        XCTAssertEqual(loaded.navigation.edge, .left)
+        XCTAssertEqual(loaded.review.edge, .left)
+    }
+
+    func testCancelAndSharedEdgeMovesDoNotMutateOtherPanel() {
+        let owner = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        owner.isReleasedWhenClosed = false
+        defer { owner.close() }
+        let host = DockPanelHost()
+        host.configure(owner: owner, workspace: URL(fileURLWithPath: "/tmp/cancel-\(UUID()).gabcode-workspace"), defaults: .standard)
+        host.beginDrag(.navigation, at: NSPoint(x: 300, y: 300))
+        host.cancelDrag()
+        host.finishDrag(at: NSPoint(x: 4000, y: 4000))
+        XCTAssertEqual(host.state(.navigation).edge, .left)
+        host.dock(.review, edge: .left)
+        XCTAssertEqual(host.state(.navigation).edge, .left)
+        XCTAssertEqual(host.state(.review).edge, .left)
+    }
+}

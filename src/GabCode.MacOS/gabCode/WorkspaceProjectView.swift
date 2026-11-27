@@ -60,13 +60,14 @@ struct WorkspaceProjectView: View {
     @State private var creationPresentation: WorktreeCreationPresentation?
     @StateObject private var terminalRegistry = WorkspaceTerminalRegistry()
     @StateObject private var review = WorktreeChangeReviewCoordinator()
+    @StateObject private var docking = DockPanelHost()
 
     var body: some View {
         Group {
             if controller.state == .ready, let descriptor = controller.activeDescriptor {
-                HStack(spacing: 0) {
-                    worktreeSidebar
-                        .accessibilityIdentifier("worktree-sidebar")
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                    dockEdge(.left)
                     VStack(spacing: 0) {
                         if let fallbackNotice = controller.fallbackNotice {
                             Text(fallbackNotice)
@@ -113,11 +114,17 @@ struct WorkspaceProjectView: View {
                             )
                         }
                     }
-                    Divider()
-                    reviewSidebar
-                        .accessibilityIdentifier("change-review-sidebar")
+                    dockEdge(.right)
+                    }
+                    dockEdge(.bottom)
                 }
+                .background { floatingDockPanels }
+                .overlay { dockPreview }
                 .onAppear {
+                    if let number = windowNumber, let owner = NSApp.window(withWindowNumber: number),
+                       let workspace = controller.activeDescriptorURL {
+                        docking.configure(owner: owner, workspace: workspace, defaults: controller.preference.defaults)
+                    }
                     selectedWorktreePath = descriptor.resolvedFolder
                     configureReview(for: descriptor.resolvedFolder)
                 }
@@ -204,8 +211,15 @@ struct WorkspaceProjectView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
             guard let window = notification.object as? NSWindow, window.windowNumber == windowNumber else { return }
+            docking.ownerClosed()
             controller.cancelOwnedWorkForWindowClose()
             review.deactivate()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            docking.ownerClosed()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            docking.screensChanged()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { notification in
             guard let window = notification.object as? NSWindow, window.windowNumber == windowNumber else { return }
@@ -216,6 +230,10 @@ struct WorkspaceProjectView: View {
             Task { await refreshWorktreesAndCleanupReferences() }
         }
         .onChange(of: windowNumber, initial: true) { previous, number in
+            if let number, let owner = NSApp.window(withWindowNumber: number),
+               controller.state == .ready, let workspace = controller.activeDescriptorURL {
+                docking.configure(owner: owner, workspace: workspace, defaults: controller.preference.defaults)
+            }
             guard previous == nil, number != nil else { return }
             let isFirstWindow = ProcessWindowStartupClaims.shared.claimFirstWindow()
             if let intent = WorkspaceWindowIntentStore.shared.take() {
@@ -242,6 +260,75 @@ struct WorkspaceProjectView: View {
             default:
                 break
             }
+        }
+    }
+
+    @ViewBuilder
+    private func dockEdge(_ edge: DockPanelEdge) -> some View {
+        let panels = DockPanelID.allCases.filter { docking.state($0).edge == edge }
+        if !panels.isEmpty {
+            let size = CGFloat(panels.map { docking.state($0).size }.max() ?? 240)
+            if edge == .bottom {
+                HStack(spacing: 1) {
+                    ForEach(panels, id: \.self) { dockPanel($0) }
+                }.frame(height: min(175, max(155, size * 0.65)))
+            } else {
+                let other = DockPanelID.allCases.first { docking.state($0).edge == (edge == .left ? .right : .left) }
+                let minOwn = panels.map(\.minimumWidth).max() ?? 190
+                let allowed = other == nil ? 490 : edge == .left ? 300 : 290
+                VStack(spacing: 1) {
+                    ForEach(panels, id: \.self) { dockPanel($0) }
+                }.frame(width: min(CGFloat(allowed), max(minOwn, size)))
+            }
+        }
+    }
+
+    private var floatingDockPanels: some View {
+        ForEach(DockPanelID.allCases.filter { docking.state($0).edge == .floating }, id: \.self) { panel in
+            dockPanel(panel, floating: true).frame(width: 0, height: 0)
+        }
+    }
+
+    private func dockPanel(_ panel: DockPanelID, floating: Bool = false) -> some View {
+        DockRetainedPanel(manager: docking, panel: panel, content: AnyView(
+            VStack(spacing: 0) {
+                HStack(spacing: 4) {
+                    Text(panel.title).font(.headline).lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .overlay { DockPanelDragRegion(manager: docking, panel: panel).accessibilityHidden(true) }
+                    Menu {
+                        Button("Dock Left") { docking.dock(panel, edge: .left) }
+                        Button("Dock Right") { docking.dock(panel, edge: .right) }
+                        Button("Dock Bottom") { docking.dock(panel, edge: .bottom) }
+                        Button("Float") { docking.float(panel) }
+                        Divider()
+                        Button("Increase Size") { docking.resize(panel, by: 24) }
+                        Button("Decrease Size") { docking.resize(panel, by: -24) }
+                        Button("Reset Layout") { docking.resetLayout() }
+                    } label: { Image(systemName: "rectangle.3.group") }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .accessibilityLabel("\(panel.title) placement and size")
+                    .accessibilityValue(docking.state(panel).edge.rawValue.capitalized)
+                    .accessibilityIdentifier("\(panel.identifier)-dock-menu")
+                }.padding(.horizontal, 8).padding(.vertical, 4)
+                Divider()
+                if panel == .navigation { worktreeSidebar } else { reviewSidebar }
+            }
+            .background(Color(nsColor: .windowBackgroundColor))
+        ), floating: floating)
+    }
+
+    @ViewBuilder
+    private var dockPreview: some View {
+        if let edge = docking.preview, edge != .floating {
+            let alignment: Alignment = edge == .left ? .leading : edge == .right ? .trailing : .bottom
+            Text("Dock \(edge.rawValue.capitalized)")
+                .font(.headline).padding(12)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary, lineWidth: 2) }
+                .padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+                .allowsHitTesting(false).accessibilityHidden(true)
         }
     }
 
@@ -286,7 +373,6 @@ struct WorkspaceProjectView: View {
     private var worktreeSidebar: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Worktrees").font(.headline)
                 Spacer()
                 if controller.isRefreshing {
                     ProgressView()
@@ -375,13 +461,8 @@ struct WorkspaceProjectView: View {
                 }
             }
         }
-        .frame(
-            minWidth: WorkspaceWindowLayout.sidebarMinimumWidth,
-            idealWidth: WorkspaceWindowLayout.sidebarIdealWidth,
-            maxWidth: WorkspaceWindowLayout.sidebarMaximumWidth
-        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("worktree-sidebar")
-        Divider()
     }
 
     private func presentCreation(_ base: WorktreeCreationBase, selectedBranch: String?) {
