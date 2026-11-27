@@ -76,8 +76,10 @@ public partial class MainWindow
     {
         if (ContextEntry(sender) is not { } entry || StashEntries(sender, entry) is not { Count: > 0 } list)
             return;
+        var workspaceAtPickerOpen = project;
         var selection = PickStash(entry.Path, list);
-        if (selection is not null) await RunSidebarStashAsync(entry, selection);
+        if (selection is not null && ReferenceEquals(project, workspaceAtPickerOpen))
+            await RunSidebarStashAsync(entry, selection);
     }
 
     private static IReadOnlyList<SidebarStash>? StashEntries(object sender, WorktreeNavigationEntry entry) =>
@@ -106,7 +108,7 @@ public partial class MainWindow
         {
             RefreshStatusText.Text = result.Message;
             FrameworkElementAutomationPeer.CreatePeerForElement(RefreshStatusText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-            if (WorktreePath.Comparer.Equals(project?.ProjectFolder, entry.Path)) reviewSidebar?.RequestRefresh();
+            if (WorktreePath.Comparer.Equals(project?.ProjectFolder, entry.Path)) reviewSidebar?.RequestRefreshAfterAction();
         }
     }
 

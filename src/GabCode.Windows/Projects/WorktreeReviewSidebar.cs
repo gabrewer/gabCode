@@ -57,6 +57,7 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
     private bool loadingHistoryPage;
     private Button? loadMoreButton;
     private bool refreshRunning;
+    private bool refreshAfterAction;
     private long refreshEpoch;
     private long generation;
     private long renderEpoch;
@@ -184,7 +185,7 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
         if (disposed) return;
         if (string.Equals(path, worktree, StringComparison.OrdinalIgnoreCase) && branch == mainBranch) { RequestRefresh(); return; }
         ++generation;
-        ++refreshEpoch; refreshRunning = false;
+        ++refreshEpoch; refreshRunning = false; refreshAfterAction = false;
         UpdateRefreshIndicator();
         lazyCancellation?.Cancel(); lazyCancellation?.Dispose(); lazyCancellation = null;
         expanded.Clear(); expanded.UnionWith(["working", "staged", "unstaged"]);
@@ -210,7 +211,7 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
     {
         if (disposed) return;
         ++generation;
-        ++refreshEpoch; refreshRunning = false;
+        ++refreshEpoch; refreshRunning = false; refreshAfterAction = false;
         UpdateRefreshIndicator();
         poll.Stop();
         lazyCancellation?.Cancel(); lazyCancellation?.Dispose(); lazyCancellation = null;
@@ -253,8 +254,23 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
                     if (retryReviewRefresh.Visibility == Visibility.Visible) retryReviewRefresh.Focus();
                     else scroller.Focus();
                 }
+                if (refreshAfterAction && coordinator.CanRefresh)
+                {
+                    refreshAfterAction = false;
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        if (epoch == refreshEpoch && !disposed) RequestRefreshAfterAction();
+                    }, DispatcherPriority.Background);
+                }
             }
         }
+    }
+
+    internal void RequestRefreshAfterAction()
+    {
+        if (disposed || worktree is null) return;
+        if (refreshRunning) refreshAfterAction = true;
+        else RequestRefresh();
     }
 
     internal void RequestRefresh()
@@ -604,7 +620,10 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
             AutomationProperties.SetName(button, $"Read-only diff, {label}, {file.Group}");
             button.Click += (_, _) => { activeFileIdentity = file.Identity; DiffRequested?.Invoke(file, button); };
             if (file.Group is ReviewGroup.Staged or ReviewGroup.Unstaged && coordinator.Snapshot is { } snapshot)
+            {
                 button.ContextMenu = CreateFileMenu(file, snapshot);
+                button.PreviewKeyDown += (_, e) => SidebarContextMenuKeys.Open(button, e);
+            }
             Grid.SetColumn(button, 1); row.Children.Add(button);
             target.Children.Add(row);
             fileButtons[file.Identity] = button;
@@ -643,7 +662,7 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
             == MessageBoxResult.OK), StillSelected, actionLifetime.Token);
         if (!StillSelected()) return;
         SetActionStatus(result.Message);
-        RequestRefresh();
+        RequestRefreshAfterAction();
     }
 
     private void SetActionStatus(string message)

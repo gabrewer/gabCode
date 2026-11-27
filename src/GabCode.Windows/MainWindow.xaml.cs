@@ -703,7 +703,19 @@ public partial class MainWindow : Window
         e.Handled = true;
         if (!ConfigureWorktreeContextMenu(item)) return;
         item.ContextMenu.PlacementTarget = item;
+        item.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
         item.ContextMenu.IsOpen = true;
+    }
+
+    private void WorktreeList_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!SidebarContextMenuKeys.IsGesture(e.Key, Keyboard.Modifiers) ||
+            ItemsControl.ContainerFromElement(WorktreeList, Keyboard.FocusedElement as DependencyObject) is not ListBoxItem item ||
+            !ConfigureWorktreeContextMenu(item)) return;
+        item.ContextMenu.PlacementTarget = item;
+        item.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        item.ContextMenu.IsOpen = true;
+        e.Handled = true;
     }
 
     private void WorktreeList_ContextMenuOpening(object sender, ContextMenuEventArgs e)
