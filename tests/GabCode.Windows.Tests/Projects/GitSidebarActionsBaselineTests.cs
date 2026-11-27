@@ -5,6 +5,15 @@ using GabCode.Windows.Projects;
 
 namespace GabCode.Windows.Tests.Projects;
 
+// Existing discovery and owned-process suites use deliberately short machine-slot budgets.
+// These multi-command cases must not contend with those deadline assertions.
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class GitSidebarIntegrationCollection
+{
+    public const string Name = "Git sidebar real-repository integration";
+}
+
+[Collection(GitSidebarIntegrationCollection.Name)]
 public sealed class GitSidebarActionsBaselineTests
 {
     [Fact]
@@ -110,6 +119,9 @@ internal sealed class ActionRepository : IDisposable
             StandardOutputEncoding = System.Text.Encoding.UTF8,
             CreateNoWindow = true
         };
+        // Never let a caller's shell target Git setup commands at a different checkout.
+        foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
+            start.Environment.Remove(key);
         start.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
         start.Environment["GIT_CONFIG_GLOBAL"] = Path.Combine(root, "no-global-config");
         start.Environment["GIT_OPTIONAL_LOCKS"] = "0";

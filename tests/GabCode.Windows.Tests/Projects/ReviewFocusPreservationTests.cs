@@ -12,6 +12,38 @@ namespace GabCode.Windows.Tests.Projects;
 [Collection(GabCode.Windows.Tests.Terminal.WpfTestCollection.Name)]
 public sealed class ReviewFocusPreservationTests
 {
+    [Fact]
+    public async Task Untracked_working_row_exposes_only_the_permitted_file_actions()
+    {
+        await OnSta(async () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "sidebar action Ω " + Guid.NewGuid().ToString("N"));
+            using var sidebar = new WorktreeReviewSidebar(new WorktreeChangeReviewService());
+            var window = new Window { Content = sidebar, Width = 680, Height = 480, ShowInTaskbar = false };
+            window.Show();
+            try
+            {
+                typeof(WorktreeReviewSidebar).GetField("worktree", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(sidebar, root);
+                var expanded = (HashSet<string>)typeof(WorktreeReviewSidebar).GetField("expanded", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(sidebar)!;
+                expanded.UnionWith(["working", "unstaged"]);
+                var file = new ReviewFile("dir/[a] é.txt", null, ReviewGroup.Unstaged, ReviewStatus.Untracked);
+                var snapshot = new ReviewSnapshot(root, null, null, [file], [], false, null);
+                var coordinator = (WorktreeChangeReviewCoordinator)typeof(WorktreeReviewSidebar).GetField("coordinator", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(sidebar)!;
+                typeof(WorktreeChangeReviewCoordinator).GetProperty("Snapshot", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(coordinator, snapshot);
+                Render(sidebar, snapshot);
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var button = Assert.Single(Buttons(sidebar), b => Equals(b.Tag, file.Identity));
+                Assert.NotNull(button.ContextMenu);
+                var labels = button.ContextMenu.Items.OfType<MenuItem>().Where(m => m.IsEnabled).Select(m => m.Header?.ToString()).ToArray();
+                Assert.Contains("Stage Changes", labels);
+                Assert.Contains("Add to .gitignore", labels);
+                Assert.DoesNotContain("Discard Changes…", labels);
+                Assert.DoesNotContain("Unstage Changes", labels);
+            }
+            finally { window.Close(); }
+        });
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

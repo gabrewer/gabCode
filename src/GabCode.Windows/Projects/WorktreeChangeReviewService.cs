@@ -54,7 +54,7 @@ internal sealed class WorktreeChangeReviewService
         if (this.snapshotBudget <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(snapshotBudget));
     }
 
-    private async Task<string> RunStatusWithoutFiltersAsync(string root, CancellationToken token)
+    internal async Task<string> RunStatusWithoutFiltersAsync(string root, CancellationToken token)
     {
         // Git status may invoke clean/process filters while comparing changed worktree bytes.
         // Enumerate configured filter commands, then override only their executable hooks
