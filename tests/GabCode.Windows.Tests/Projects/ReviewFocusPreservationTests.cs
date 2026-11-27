@@ -12,6 +12,155 @@ namespace GabCode.Windows.Tests.Projects;
 [Collection(GabCode.Windows.Tests.Terminal.WpfTestCollection.Name)]
 public sealed class ReviewFocusPreservationTests
 {
+    [Theory]
+    [InlineData(Key.Apps, ModifierKeys.None, true)]
+    [InlineData(Key.F10, ModifierKeys.Shift, true)]
+    [InlineData(Key.F10, ModifierKeys.None, false)]
+    [InlineData(Key.F10, ModifierKeys.Control | ModifierKeys.Shift, false)]
+    public void Sidebar_menu_key_routing_does_not_capture_other_gestures(Key key, ModifierKeys modifiers, bool opens) =>
+        Assert.Equal(opens, SidebarContextMenuKeys.IsGesture(key, modifiers));
+
+    [Fact]
+    public async Task An_explicit_file_action_updates_real_status_without_stealing_focus()
+    {
+        using var repo = new ActionRepository();
+        await repo.InitializeAsync();
+        const string path = "selected.txt";
+        await ActionRepository.PutAsync(repo.Primary, path, "selected\n");
+        await ActionRepository.PutAsync(repo.Secondary, "f", "sibling\n");
+        var sibling = await repo.ObserveAsync(repo.Secondary);
+        await OnSta(async () =>
+        {
+            using var sidebar = new WorktreeReviewSidebar(new WorktreeChangeReviewService());
+            var outside = new Button { Content = "Other workspace control" };
+            var panel = new DockPanel();
+            DockPanel.SetDock(outside, Dock.Top);
+            panel.Children.Add(outside);
+            panel.Children.Add(sidebar);
+            var window = new Window { Content = panel, Width = 680, Height = 480, ShowInTaskbar = false };
+            window.Show();
+            try
+            {
+                sidebar.Select(repo.Primary, "main");
+                var untracked = new ReviewFile(path, null, ReviewGroup.Unstaged, ReviewStatus.Untracked);
+                await WaitUntilAsync(() => Buttons(sidebar).Any(button => Equals(button.Tag, untracked.Identity)));
+                var button = Assert.Single(Buttons(sidebar), candidate => Equals(candidate.Tag, untracked.Identity));
+                var stage = Assert.Single(button.ContextMenu!.Items.OfType<MenuItem>(), item => Equals(item.Header, "Stage Changes"));
+                Assert.Equal("Stage Changes", System.Windows.Automation.AutomationProperties.GetName(stage));
+                var peer = new System.Windows.Automation.Peers.MenuItemAutomationPeer(stage);
+                ((System.Windows.Automation.Provider.IInvokeProvider)peer).Invoke();
+                Assert.True(outside.Focus());
+                var staged = new ReviewFile(path, null, ReviewGroup.Staged, ReviewStatus.Added);
+                await WaitUntilAsync(() => Buttons(sidebar).Any(candidate => Equals(candidate.Tag, staged.Identity)));
+                Assert.Same(outside, Keyboard.FocusedElement);
+                var status = Assert.Single(Descendants<TextBlock>(sidebar), label => label.Text.StartsWith("Staged changes: ", StringComparison.Ordinal));
+                Assert.Equal(System.Windows.Automation.AutomationLiveSetting.Polite, System.Windows.Automation.AutomationProperties.GetLiveSetting(status));
+            }
+            finally { window.Close(); }
+        });
+        Assert.Equal("selected\n", await repo.GitAsync(repo.Primary, "show", ":" + path));
+        Assert.Equal(sibling, await repo.ObserveAsync(repo.Secondary));
+    }
+
+    [Fact]
+    public async Task Native_stash_picker_lists_linked_worktree_stashes_newest_first_and_cancel_writes_nothing()
+    {
+        using var repo = new ActionRepository(); await repo.InitializeAsync();
+        await repo.GitAsync(repo.Primary, "stash", "push", "-m", "older");
+        await ActionRepository.PutAsync(repo.Primary, "f", "newer\n");
+        await repo.GitAsync(repo.Primary, "stash", "push", "-m", "newer");
+        var entries = await new GitSidebarStashActions().ListAsync(repo.Secondary);
+        var before = await repo.ObserveAsync(repo.Secondary);
+        await OnSta(async () =>
+        {
+            var window = new MainWindow { ShowInTaskbar = false, Width = 620, Height = 470 };
+            window.Show();
+            try
+            {
+                var picker = typeof(MainWindow).GetMethod("PickStash", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                var inspection = Dispatcher.CurrentDispatcher.InvokeAsync(() =>
+                {
+                    var dialog = Assert.Single(window.OwnedWindows.OfType<Window>());
+                    try
+                    {
+                        dialog.UpdateLayout();
+                        var list = Assert.Single(Descendants<ListBox>(dialog));
+                        Assert.Equal("Repository stashes, newest first", System.Windows.Automation.AutomationProperties.GetName(list));
+                        Assert.Equal(entries, list.Items.OfType<ListBoxItem>().Select(item => Assert.IsType<SidebarStash>(item.Tag)));
+                        Assert.Equal(0, list.SelectedIndex);
+                        list.SelectedIndex = 1;
+                        Assert.Same(entries[1], Assert.IsType<ListBoxItem>(list.SelectedItem).Tag);
+                        Assert.Contains(repo.Secondary, Assert.Single(Descendants<TextBlock>(dialog), t => t.Text.StartsWith("Choose a stash")).Text);
+                        var cancel = Assert.Single(Buttons(dialog), button => button.IsCancel);
+                        cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }
+                    finally { if (dialog.IsVisible) dialog.DialogResult = false; }
+                }, DispatcherPriority.ApplicationIdle);
+                Assert.Null(picker.Invoke(window, [repo.Secondary, entries]));
+                await inspection.Task;
+            }
+            finally { window.Close(); }
+        });
+        Assert.Equal(before, await repo.ObserveAsync(repo.Secondary));
+    }
+
+    [Fact]
+    public async Task Failed_inflight_refresh_does_not_drop_the_action_invalidation()
+    {
+        await OnSta(async () =>
+        {
+            using var sidebar = new WorktreeReviewSidebar(new WorktreeChangeReviewService());
+            var window = new Window { Content = sidebar, Width = 680, Height = 480, ShowInTaskbar = false };
+            window.Show();
+            try
+            {
+                var root = Path.Combine(Path.GetTempPath(), "missing action refresh " + Guid.NewGuid().ToString("N"));
+                typeof(WorktreeReviewSidebar).GetField("worktree", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(sidebar, root);
+                var coordinator = (WorktreeChangeReviewCoordinator)typeof(WorktreeReviewSidebar).GetField("coordinator", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(sidebar)!;
+                coordinator.Select(root, "main");
+                typeof(WorktreeReviewSidebar).GetField("refreshRunning", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(sidebar, true);
+                sidebar.RequestRefreshAfterAction();
+                Assert.True((bool)typeof(WorktreeReviewSidebar).GetField("refreshAfterAction", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(sidebar)!);
+                // Complete a real failed refresh after the queued action invalidation.
+                typeof(WorktreeReviewSidebar).GetField("refreshRunning", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(sidebar, false);
+                sidebar.RequestRefresh();
+                await WaitUntilAsync(() => coordinator.IsPaused);
+                Assert.True((bool)typeof(WorktreeReviewSidebar).GetField("refreshAfterAction", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(sidebar)!);
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    [Fact]
+    public async Task Action_refresh_is_queued_when_a_refresh_is_already_running()
+    {
+        using var repo = new ActionRepository(); await repo.InitializeAsync();
+        await OnSta(async () =>
+        {
+            using var sidebar = new WorktreeReviewSidebar(new WorktreeChangeReviewService());
+            var window = new Window { Content = sidebar, Width = 680, Height = 480, ShowInTaskbar = false };
+            window.Show();
+            try
+            {
+                sidebar.Select(repo.Primary, "main");
+                var untracked = new ReviewFile("queued.txt", null, ReviewGroup.Unstaged, ReviewStatus.Untracked);
+                await WaitUntilAsync(() => sidebar.HasFreshSnapshot);
+                var running = typeof(WorktreeReviewSidebar).GetField("refreshRunning", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                var queued = typeof(WorktreeReviewSidebar).GetField("refreshAfterAction", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                running.SetValue(sidebar, true);
+                await ActionRepository.PutAsync(repo.Primary, "queued.txt", "new\n");
+                sidebar.RequestRefreshAfterAction();
+                Assert.True((bool)queued.GetValue(sidebar)!);
+                running.SetValue(sidebar, false);
+                // Trigger completion of a real refresh: the pending invalidation is not dropped.
+                sidebar.RequestRefresh();
+                await WaitUntilAsync(() => Buttons(sidebar).Any(button => Equals(button.Tag, untracked.Identity)));
+                await WaitUntilAsync(() => !(bool)queued.GetValue(sidebar)!);
+            }
+            finally { window.Close(); }
+        });
+    }
+
     [Fact]
     public async Task Untracked_working_row_exposes_only_the_permitted_file_actions()
     {
@@ -176,6 +325,12 @@ public sealed class ReviewFocusPreservationTests
             }
             finally { document.DisposeViewer(); window.Close(); }
         });
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> predicate)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!predicate()) await Task.Delay(25, deadline.Token);
     }
 
     private static void Render(WorktreeReviewSidebar sidebar, ReviewSnapshot snapshot) =>
