@@ -1351,6 +1351,8 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        stashWindowLifetime.Cancel();
+        stashWindowLifetime.Dispose();
         reviewSidebar?.Dispose();
         CloseReviewDiff(restoreFocus: false);
         base.OnClosed(e);

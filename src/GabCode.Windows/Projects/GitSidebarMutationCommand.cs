@@ -13,11 +13,14 @@ internal sealed class GitSidebarCommandException(int exitCode, string message) :
 
 internal sealed class GitSidebarMutationCommand(string executable = "git")
 {
+    // File and stash actions in all windows share admission. External Git is not bound by it.
+    internal static readonly SemaphoreSlim ActionSlot = new(1, 1);
     private static readonly string[] TargetOverrides =
     [
         "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
         "GIT_NAMESPACE", "GIT_PREFIX", "GIT_IMPLICIT_WORK_TREE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
-        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"
+        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_LITERAL_PATHSPECS",
+        "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"
     ];
 
     internal static void RefuseTargetOverrides()
@@ -41,7 +44,11 @@ internal sealed class GitSidebarMutationCommand(string executable = "git")
         info.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         info.Environment["GIT_TERMINAL_PROMPT"] = "0";
         info.Environment["GIT_NO_REPLACE_OBJECTS"] = "1";
-        foreach (var arg in new[] { "--no-pager", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL" })
+        info.ArgumentList.Add("--no-pager");
+        // Native stash push calls clean with its own pathspec magic to remove captured untracked
+        // files. There are no user pathspecs in this command; forcing literal there breaks cleanup.
+        if (arguments is not ["stash", "push", ..]) info.ArgumentList.Add("--literal-pathspecs");
+        foreach (var arg in new[] { "-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL" })
             info.ArgumentList.Add(arg);
         if (privateIndex is not null)
         {
