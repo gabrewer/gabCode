@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
@@ -11,10 +12,12 @@ using System.Windows.Threading;
 
 namespace GabCode.Windows.Projects;
 
-/// <summary>Selected-worktree-only, read-only review. UI state is ephemeral and never persisted as Git authority.</summary>
+/// <summary>Selected-worktree review, with separate explicitly invoked actions for working rows.</summary>
 internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
 {
     private readonly WorktreeChangeReviewService service;
+    private readonly GitSidebarFileActions fileActions = new();
+    private readonly CancellationTokenSource actionLifetime = new();
     private readonly WorktreeChangeReviewCoordinator coordinator;
     private readonly DispatcherTimer poll;
     private readonly DockPanel root;
@@ -31,6 +34,7 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
     private readonly Dictionary<string, Button> fileButtons = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Expander> sections = new(StringComparer.Ordinal);
     private readonly TextBlock status = new() { Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    private readonly TextBlock actionStatus = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private readonly Dictionary<string, IReadOnlyList<ReviewFile>> commitFiles = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> commitFileOffsets = new(StringComparer.Ordinal);
     private readonly HashSet<string> expanded = new(StringComparer.Ordinal);
@@ -137,6 +141,8 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
         DockPanel.SetDock(worktreeRow, Dock.Top); root.Children.Add(worktreeRow);
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         DockPanel.SetDock(status, Dock.Top); root.Children.Add(status);
+        AutomationProperties.SetLiveSetting(actionStatus, AutomationLiveSetting.Polite);
+        DockPanel.SetDock(actionStatus, Dock.Top);
         scroller = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = rows, Focusable = true };
         AutomationProperties.SetName(scroller, "Selected worktree changes and commits");
         root.Children.Add(scroller);
@@ -161,7 +167,7 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
     {
         var contrast = SystemParameters.HighContrast;
         root.Background = contrast ? SystemColors.WindowBrush : new SolidColorBrush(Color.FromRgb(29, 30, 36));
-        titleText.Foreground = status.Foreground = worktreeNameText.Foreground = contrast ? SystemColors.WindowTextBrush : Brushes.White;
+        titleText.Foreground = status.Foreground = actionStatus.Foreground = worktreeNameText.Foreground = contrast ? SystemColors.WindowTextBrush : Brushes.White;
         if (contrast)
         {
             var systemButton = new Style(typeof(Button));
@@ -187,6 +193,7 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
         var hadSelection = activeFileIdentity is not null;
         activeFileIdentity = null;
         worktree = path; mainBranch = branch;
+        SetActionStatus(string.Empty);
         worktreeNameText.Text = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)) is { Length: > 0 } name ? name : path;
         AutomationProperties.SetName(worktreeNameText, "Worktree " + worktreeNameText.Text);
         if (hadSelection) SelectionInvalidated?.Invoke();
@@ -211,6 +218,7 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
         var hadSelection = activeFileIdentity is not null;
         activeFileIdentity = null;
         worktree = null; mainBranch = null;
+        SetActionStatus(string.Empty);
         worktreeNameText.Text = string.Empty;
         AutomationProperties.SetName(worktreeNameText, string.Empty);
         coordinator.Select(null, null);
@@ -595,10 +603,62 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
             var button = new Button { Content = label, ContentTemplate = literalFileLabelTemplate, Tag = file.Identity, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(3), ToolTip = label };
             AutomationProperties.SetName(button, $"Read-only diff, {label}, {file.Group}");
             button.Click += (_, _) => { activeFileIdentity = file.Identity; DiffRequested?.Invoke(file, button); };
+            if (file.Group is ReviewGroup.Staged or ReviewGroup.Unstaged && coordinator.Snapshot is { } snapshot)
+                button.ContextMenu = CreateFileMenu(file, snapshot);
             Grid.SetColumn(button, 1); row.Children.Add(button);
             target.Children.Add(row);
             fileButtons[file.Identity] = button;
         }
+    }
+
+    private ContextMenu? CreateFileMenu(ReviewFile file, ReviewSnapshot snapshot)
+    {
+        var menu = new ContextMenu();
+        Add(SidebarFileAction.Stage, "Stage Changes");
+        Add(SidebarFileAction.Unstage, "Unstage Changes");
+        Add(SidebarFileAction.Discard, "Discard Changes…");
+        Add(SidebarFileAction.Ignore, "Add to .gitignore");
+        return menu.Items.Count == 0 ? null : menu;
+
+        void Add(SidebarFileAction action, string label)
+        {
+            if (!GitSidebarFileActions.Available(snapshot, file.Path, action)) return;
+            var item = new MenuItem { Header = label };
+            AutomationProperties.SetName(item, label);
+            item.Click += async (_, _) => await ExecuteFileActionAsync(snapshot, file.Path, action);
+            menu.Items.Add(item);
+        }
+    }
+
+    private async Task ExecuteFileActionAsync(ReviewSnapshot snapshot, string path, SidebarFileAction action)
+    {
+        if (disposed || !string.Equals(snapshot.Worktree, worktree, StringComparison.OrdinalIgnoreCase)) return;
+        var selectedGeneration = generation;
+        bool StillSelected() => !disposed && selectedGeneration == generation &&
+            string.Equals(snapshot.Worktree, worktree, StringComparison.OrdinalIgnoreCase);
+        var result = await fileActions.ExecuteAsync(snapshot, path, action, () => Task.FromResult(
+            Window.GetWindow(this) is { } owner && MessageBox.Show(owner,
+                $"Discard changes to {path}? Unstaged edits to this file will be lost.",
+                "Discard Changes", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel)
+            == MessageBoxResult.OK), StillSelected, actionLifetime.Token);
+        if (!StillSelected()) return;
+        SetActionStatus(result.Message);
+        RequestRefresh();
+    }
+
+    private void SetActionStatus(string message)
+    {
+        actionStatus.Text = message;
+        if (message.Length == 0)
+        {
+            root.Children.Remove(actionStatus);
+            actionStatus.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (!root.Children.Contains(actionStatus))
+            root.Children.Insert(root.Children.IndexOf(scroller), actionStatus);
+        actionStatus.Visibility = Visibility.Visible;
+        FrameworkElementAutomationPeer.CreatePeerForElement(actionStatus)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     private static DataTemplate CreateLiteralFileLabelTemplate()
@@ -705,6 +765,8 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
     {
         if (disposed) return;
         disposed = true;
+        actionLifetime.Cancel();
+        actionLifetime.Dispose();
         refreshRunning = false;
         loadingHistoryPage = false; loadMoreButton = null;
         UpdateRefreshIndicator();
