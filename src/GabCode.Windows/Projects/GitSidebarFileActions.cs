@@ -10,8 +10,6 @@ internal sealed record SidebarActionResult(bool Success, string Message);
 
 internal sealed class GitSidebarFileActions
 {
-    // One explicit action at a time across windows of this app; external Git is not bound by this gate.
-    private static readonly SemaphoreSlim ActionSlot = new(1, 1);
     private readonly GitSidebarMutationCommand git = new();
     private readonly WorktreeChangeReviewService review = new();
 
@@ -39,7 +37,7 @@ internal sealed class GitSidebarFileActions
     {
         if (!Available(snapshot, path, action))
             return new(false, "Action is unavailable for this Git file state.");
-        if (!ActionSlot.Wait(0))
+        if (!GitSidebarMutationCommand.ActionSlot.Wait(0))
             return new(false, "Another Git sidebar action is in progress.");
         try
         {
@@ -119,7 +117,7 @@ internal sealed class GitSidebarFileActions
         catch (Exception e) when (e is IOException or Win32Exception or UnauthorizedAccessException or
             InvalidOperationException or ArgumentException or TimeoutException)
         { return new(false, $"Git action stopped: {e.Message}"); }
-        finally { ActionSlot.Release(); }
+        finally { GitSidebarMutationCommand.ActionSlot.Release(); }
     }
 
     private async Task<SidebarActionResult> ChangeIndexAsync(ReviewSnapshot snapshot, string root, string path,
@@ -193,7 +191,7 @@ internal sealed class GitSidebarFileActions
         return new(fields[0], oid);
     }
 
-    private static FileStream LockIndex(string path) =>
+    internal static FileStream LockIndex(string path) =>
         new(path + ".lock", FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1, FileOptions.DeleteOnClose);
 
     private static string FilePath(string root, string path)
