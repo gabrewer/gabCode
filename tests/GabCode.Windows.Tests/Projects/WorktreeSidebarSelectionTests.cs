@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using GabCode.Windows;
 using GabCode.Windows.Projects;
@@ -312,6 +313,17 @@ public sealed class WorktreeSidebarSelectionTests
                     Assert.True(await second.OpenWorkspaceAsync(descriptor));
                     await WaitUntilAsync(() => first.ActiveTerminalCount == 2 && second.ActiveTerminalCount == 2);
                     first.FloatDockPanel("navigation");
+                    second.MoveDockPanel("review", PanelEdge.Left);
+                    second.UpdateLayout();
+                    var splitter = Assert.IsType<GridSplitter>(second.FindName("LeftStackSplitter"));
+                    splitter.KeyboardIncrement = 70;
+                    splitter.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(splitter)!, 0, Key.Down)
+                        { RoutedEvent = Keyboard.KeyDownEvent });
+                    second.UpdateLayout();
+                    var worktrees = Assert.IsAssignableFrom<FrameworkElement>(second.FindName("WorktreeSidebar"));
+                    var reviewPanel = Assert.IsAssignableFrom<FrameworkElement>(second.FindName("ReviewPanelBorder"));
+                    var proportion = worktrees.ActualHeight / (worktrees.ActualHeight + reviewPanel.ActualHeight);
+                    Assert.InRange(proportion, 0.55, 0.8);
                     second.MoveDockPanel("review", PanelEdge.Bottom);
                     second.FloatDockPanel("review");
                     second.SetDockPinned("navigation", false);
@@ -351,6 +363,7 @@ public sealed class WorktreeSidebarSelectionTests
                     Assert.Equal(PanelEdge.Bottom, restored.Review.LastDock);
                     Assert.False(floating.IsVisible);
                     Assert.False(restored.Navigation.IsPinned);
+                    Assert.Equal(proportion, restored.LeftStackRatio, 3);
                     Assert.Equal(descriptorBefore, File.ReadAllText(descriptor));
 
                     var reopened = CreateWindow();
@@ -364,6 +377,12 @@ public sealed class WorktreeSidebarSelectionTests
                         Assert.Equal("Review", restoredFloat.Title);
                         Assert.Equal(Visibility.Collapsed, ((FrameworkElement)reopened.FindName("WorktreeSidebar")).Visibility);
                         Assert.Equal(Visibility.Visible, ((FrameworkElement)reopened.FindName("NavigationDockTab")).Visibility);
+                        reopened.SetDockPinned("navigation", true);
+                        reopened.MoveDockPanel("review", PanelEdge.Left);
+                        reopened.UpdateLayout();
+                        var restoredWorktrees = Assert.IsAssignableFrom<FrameworkElement>(reopened.FindName("WorktreeSidebar"));
+                        var restoredReview = Assert.IsAssignableFrom<FrameworkElement>(reopened.FindName("ReviewPanelBorder"));
+                        Assert.Equal(proportion, restoredWorktrees.ActualHeight / (restoredWorktrees.ActualHeight + restoredReview.ActualHeight), 3);
                     }
                     finally
                     {

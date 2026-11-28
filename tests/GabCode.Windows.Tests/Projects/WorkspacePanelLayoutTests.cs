@@ -318,6 +318,36 @@ public sealed class WorkspacePanelLayoutTests
     }
 
     [Fact]
+    public void Stacked_split_round_trips_and_old_preferences_default_to_half()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var store = new WorkspacePanelLayoutStore(root);
+            var path = Path.Combine(root, "layout.gabcode-workspace");
+            var layout = WorkspacePanelLayout.Default();
+            layout.LeftStackRatio = 0.3;
+            layout.RightStackRatio = 0.7;
+            store.Write(path, layout);
+            var file = Assert.Single(Directory.GetFiles(root, "*.json"));
+            var saved = File.ReadAllText(file);
+            Assert.Equal(0.3, store.Read(path).LeftStackRatio, 3);
+            Assert.Equal(0.7, store.Read(path).RightStackRatio, 3);
+            using var doc = JsonDocument.Parse(saved);
+            var old = JsonSerializer.Serialize(new { Navigation = doc.RootElement.GetProperty("Navigation"), Review = doc.RootElement.GetProperty("Review") });
+            File.WriteAllText(file, old);
+            Assert.Equal(0.5, store.Read(path).LeftStackRatio, 3);
+            Assert.Equal(0.5, store.Read(path).RightStackRatio, 3);
+            layout.LeftStackRatio = double.NaN;
+            Assert.Throws<ArgumentException>(() => store.Write(path, layout));
+            layout.LeftStackRatio = 1.1;
+            Assert.Throws<ArgumentException>(() => store.Write(path, layout));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public void Preferences_round_trip_zero_and_large_docked_widths()
     {
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

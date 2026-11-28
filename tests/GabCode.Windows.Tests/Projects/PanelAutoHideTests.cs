@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Threading;
 using GabCode.Windows.Projects;
@@ -111,6 +112,87 @@ public sealed class PanelAutoHideTests
                     Assert.Equal(firstPid, first.ProcessId);
                     Assert.Equal(secondPid, second.ProcessId);
                     Assert.False(window.Dispatcher.HasShutdownStarted);
+                }
+                finally { window.Close(); await closed.Task.WaitAsync(TimeSpan.FromSeconds(8)); }
+            });
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData("Left", "LeftStackSplitter")]
+    [InlineData("Right", "RightStackSplitter")]
+    public async Task Panels_sharing_a_sidebar_can_resize_vertically_without_affecting_width_or_sessions(string side, string divider)
+    {
+        var edge = Enum.Parse<PanelEdge>(side);
+        var root = Path.Combine(Path.GetTempPath(), "gabcode stacked resize", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await OnStaAsync(async () =>
+            {
+                var resolver = new TerminalProfileResolver([], [new TerminalShellCandidate(Environment.GetEnvironmentVariable("ComSpec")!, "cmd", "/d /q")]);
+                var window = new MainWindow(new ProjectContext("Dock", root), resolver, new CloseTerminals());
+                var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                window.Closed += (_, _) => closed.TrySetResult();
+                try
+                {
+                    window.Show();
+                    await WaitUntilAsync(() => window.PiTerminal?.ProcessId is not null && window.CommandsTerminal?.ProcessId is not null);
+                    window.MoveDockPanel("navigation", edge);
+                    window.MoveDockPanel("review", edge);
+                    window.UpdateLayout();
+                    var first = window.PiTerminal!.ProcessId;
+                    var second = window.CommandsTerminal!.ProcessId;
+                    var navigation = (FrameworkElement)window.FindName("WorktreeSidebar");
+                    var review = (FrameworkElement)window.FindName("ReviewPanelBorder");
+                    var splitter = Assert.IsType<GridSplitter>(window.FindName(divider));
+                    Assert.True(splitter.IsVisible);
+                    Assert.Equal("Resize stacked panels", AutomationProperties.GetName(splitter));
+                    var top = navigation.ActualHeight;
+                    var bottom = review.ActualHeight;
+                    var width = navigation.ActualWidth;
+                    splitter.KeyboardIncrement = 65;
+                    var source = PresentationSource.FromVisual(splitter)!;
+                    splitter.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Down) { RoutedEvent = Keyboard.KeyDownEvent });
+                    splitter.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Down) { RoutedEvent = Keyboard.KeyUpEvent });
+                    window.UpdateLayout();
+                    Assert.InRange(navigation.ActualHeight, top + 64, top + 66);
+                    Assert.InRange(review.ActualHeight, bottom - 66, bottom - 64);
+                    Assert.InRange(navigation.ActualWidth, width - 1, width + 1);
+
+                    window.SetDockPinned("review", false);
+                    Assert.False(splitter.IsVisible);
+                    var reviewTab = Assert.IsType<Button>(window.FindName("ReviewDockTab"));
+                    var revealReview = Assert.IsAssignableFrom<IInvokeProvider>(new ButtonAutomationPeer(reviewTab).GetPattern(PatternInterface.Invoke));
+                    revealReview.Invoke();
+                    await WaitUntilAsync(() => splitter.IsVisible);
+                    Assert.True(splitter.Focus());
+                    await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                    Assert.True(review.IsVisible);
+                    window.SetDockPinned("review", true);
+                    window.UpdateLayout();
+                    Assert.True(splitter.IsVisible);
+                    Assert.InRange(navigation.ActualHeight, top + 64, top + 66);
+
+                    // Drive the native Thumb event path independently of the keyboard one.
+                    void Drag(double dy, bool canceled)
+                    {
+                        splitter.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                        splitter.RaiseEvent(new DragDeltaEventArgs(0, dy) { RoutedEvent = Thumb.DragDeltaEvent });
+                        splitter.RaiseEvent(new DragCompletedEventArgs(0, dy, canceled) { RoutedEvent = Thumb.DragCompletedEvent });
+                        window.UpdateLayout();
+                    }
+                    Drag(-30, canceled: true);
+                    Assert.InRange(navigation.ActualHeight, top + 64, top + 66);
+                    Drag(-30, canceled: false);
+                    Assert.InRange(navigation.ActualHeight, top + 34, top + 36);
+                    Drag(-2000, canceled: false);
+                    Assert.InRange(navigation.ActualHeight, 71, 73);
+                    Assert.True(review.IsVisible);
+
+                    Assert.Equal(first, window.PiTerminal!.ProcessId);
+                    Assert.Equal(second, window.CommandsTerminal!.ProcessId);
                 }
                 finally { window.Close(); await closed.Task.WaitAsync(TimeSpan.FromSeconds(8)); }
             });
