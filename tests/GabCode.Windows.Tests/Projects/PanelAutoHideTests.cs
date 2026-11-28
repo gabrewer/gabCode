@@ -57,6 +57,13 @@ public sealed class PanelAutoHideTests
                     Assert.Equal("Temporarily revealed", AutomationProperties.GetItemStatus(navTab));
 
                     var options = Assert.IsType<Button>(window.FindName("NavigationDockOptions"));
+                    Assert.IsNotType<string>(options.Content);
+                    Assert.Equal("Worktrees panel options", AutomationProperties.GetName(options));
+                    Assert.Equal("Worktrees panel options", options.ToolTip);
+                    var reviewOptions = Assert.IsType<Button>(window.FindName("ReviewDockOptions"));
+                    Assert.IsNotType<string>(reviewOptions.Content);
+                    Assert.Equal("Review panel options", AutomationProperties.GetName(reviewOptions));
+                    Assert.Equal("Review panel options", reviewOptions.ToolTip);
                     var openOptions = Assert.IsAssignableFrom<IInvokeProvider>(new ButtonAutomationPeer(options).GetPattern(PatternInterface.Invoke));
                     openOptions.Invoke();
                     await WaitUntilAsync(() => options.ContextMenu?.IsOpen is true);
