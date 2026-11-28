@@ -118,6 +118,100 @@ public sealed class PanelAutoHideTests
         finally { Directory.Delete(root, true); }
     }
 
+    [Theory]
+    [InlineData("navigation", "WorktreeSidebar", "LeftDockSplitter", "NavigationPanelMenu", Key.Right, Key.Left)]
+    [InlineData("review", "ReviewPanelBorder", "RightDockSplitter", "ReviewPanelMenu", Key.Left, Key.Right)]
+    public async Task Docked_side_width_is_user_selected_and_recovers_after_window_shrink(
+        string id, string panelName, string splitterName, string menuName, Key grow, Key shrink)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "gabcode side width", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await OnStaAsync(async () =>
+            {
+                var resolver = new TerminalProfileResolver([], []);
+                var window = new MainWindow(new ProjectContext("Dock widths", root), resolver, new CloseTerminals()) { Width = 1800 };
+                try
+                {
+                    window.Show();
+                    window.UpdateLayout();
+                    var panel = Assert.IsAssignableFrom<FrameworkElement>(window.FindName(panelName));
+                    var splitter = Assert.IsType<GridSplitter>(window.FindName(splitterName));
+                    var terminals = Assert.IsType<Grid>(window.FindName("TerminalGrid"));
+                    var workspace = Assert.IsType<Grid>(window.FindName("TerminalWorkspace"));
+                    var column = workspace.ColumnDefinitions[id == "navigation" ? 0 : 4];
+                    var opposite = workspace.ColumnDefinitions[id == "navigation" ? 4 : 0];
+                    var start = column.ActualWidth;
+                    var oppositeChoice = opposite.ActualWidth;
+                    var menu = Assert.IsType<MenuItem>(window.FindName(menuName));
+                    IInvokeProvider ResizeCommand(string operation)
+                    {
+                        var item = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Tag, id + ":" + operation));
+                        return Assert.IsAssignableFrom<IInvokeProvider>(new MenuItemAutomationPeer(item).GetPattern(PatternInterface.Invoke));
+                    }
+                    var increase = ResizeCommand("increase");
+                    var decrease = ResizeCommand("decrease");
+
+                    void ResizeWithSplitter(Key key, double amount)
+                    {
+                        splitter.KeyboardIncrement = amount;
+                        var source = PresentationSource.FromVisual(splitter)!;
+                        splitter.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.KeyDownEvent });
+                        splitter.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.KeyUpEvent });
+                        window.UpdateLayout();
+                    }
+
+                    ResizeWithSplitter(grow, 300);
+                    Assert.InRange(panel.ActualWidth, start + 299, start + 301);
+                    var chosen = panel.ActualWidth;
+                    window.Width = window.MinWidth;
+                    await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                    window.UpdateLayout();
+                    Assert.True(column.ActualWidth < chosen, $"Window {window.ActualWidth}; workspace {workspace.ActualWidth}; panel allocation {column.ActualWidth}; chosen {chosen}");
+                    Assert.True(workspace.ActualWidth <= window.ActualWidth + 1);
+                    Assert.True(terminals.ActualWidth >= 499);
+                    window.Width = 1800;
+                    await WaitUntilAsync(() => Math.Abs(window.ActualWidth - 1800) <= 1 && Math.Abs(panel.ActualWidth - chosen) <= 1);
+
+                    // With both preferences squeezed, growing into an already-minimum
+                    // terminal is a no-op, not a smaller panel; decreasing takes 25 DIPs.
+                    window.Width = window.MinWidth;
+                    await WaitUntilAsync(() => column.ActualWidth < chosen - 30);
+                    var squeezed = column.ActualWidth;
+                    increase.Invoke();
+                    await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                    Assert.InRange(column.ActualWidth, squeezed - 1, squeezed + 1);
+                    decrease.Invoke();
+                    await Dispatcher.Yield(DispatcherPriority.ContextIdle);
+                    Assert.InRange(column.ActualWidth, squeezed - 26, squeezed - 24);
+                    window.Width = 1800;
+                    await WaitUntilAsync(() => Math.Abs(window.ActualWidth - 1800) <= 1);
+                    Assert.InRange(opposite.ActualWidth, oppositeChoice - 1, oppositeChoice + 1);
+
+                    ResizeWithSplitter(shrink, chosen + 20);
+                    // A padded child can report a larger desired/render width; the
+                    // allocated column is the visible and resizable width.
+                    Assert.InRange(column.ActualWidth, 0, 1);
+                    Assert.False(panel.IsVisible);
+                    Assert.True(splitter.IsVisible);
+                    increase.Invoke();
+                    await WaitUntilAsync(() => column.ActualWidth >= 24);
+                    Assert.InRange(column.ActualWidth, 24, 26);
+                    Assert.True(panel.IsVisible);
+                }
+                finally
+                {
+                    var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    window.Closed += (_, _) => closed.TrySetResult();
+                    window.Close();
+                    await closed.Task.WaitAsync(TimeSpan.FromSeconds(8));
+                }
+            });
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [Fact]
     public async Task Menus_and_automation_identify_placement_recovery_and_panel_state()
     {
