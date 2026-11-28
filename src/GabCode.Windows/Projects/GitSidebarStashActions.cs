@@ -4,6 +4,7 @@ using System.IO;
 namespace GabCode.Windows.Projects;
 
 internal sealed record SidebarStash(string Repository, string Selector, string Oid, string Description);
+internal sealed record SidebarBranch(string Name, string Head);
 
 internal sealed class GitSidebarStashActions(Func<Task>? afterPop = null)
 {
@@ -16,16 +17,36 @@ internal sealed class GitSidebarStashActions(Func<Task>? afterPop = null)
         return await ListAsync(target, token).ConfigureAwait(false);
     }
 
+    internal async Task<SidebarBranch?> CaptureBranchAsync(string worktree, CancellationToken token = default)
+    {
+        GitSidebarMutationCommand.RefuseTargetOverrides();
+        // Git reports the branch and commit in the same worktree record. Do not pair
+        // the branch from one Git command with the HEAD from a later command.
+        var list = await git.TextAsync(worktree, token, "worktree", "list", "--porcelain", "-z").ConfigureAwait(false);
+        const string prefix = "branch refs/heads/";
+        foreach (var record in list.Split("\0\0", StringSplitOptions.RemoveEmptyEntries))
+        {
+            var fields = record.Split('\0');
+            if (!fields[0].StartsWith("worktree ", StringComparison.Ordinal) ||
+                !WorktreePath.Comparer.Equals(WorktreePath.Normalize(fields[0][9..]), WorktreePath.Normalize(worktree))) continue;
+            var head = fields.FirstOrDefault(field => field.StartsWith("HEAD ", StringComparison.Ordinal))?[5..];
+            var branch = fields.FirstOrDefault(field => field.StartsWith(prefix, StringComparison.Ordinal))?[prefix.Length..];
+            return !string.IsNullOrEmpty(branch) && head is { Length: 40 or 64 } && head.All(Uri.IsHexDigit) && head.Any(ch => ch != '0')
+                ? new(branch, head) : null;
+        }
+        return null;
+    }
+
     internal Task<SidebarActionResult> StashAllAsync(string worktree, Func<Task<bool>> confirm,
-        Func<bool>? current = null, CancellationToken token = default) =>
-        ExecuteAsync(worktree, null, confirm, current, token);
+        Func<bool>? current = null, CancellationToken token = default, SidebarBranch? expectedBranch = null) =>
+        ExecuteAsync(worktree, null, confirm, current, token, expectedBranch);
 
     internal Task<SidebarActionResult> PopAsync(string worktree, SidebarStash selection, Func<Task<bool>> confirm,
-        Func<bool>? current = null, CancellationToken token = default) =>
-        ExecuteAsync(worktree, selection, confirm, current, token);
+        Func<bool>? current = null, CancellationToken token = default, SidebarBranch? expectedBranch = null) =>
+        ExecuteAsync(worktree, selection, confirm, current, token, expectedBranch);
 
     private async Task<SidebarActionResult> ExecuteAsync(string worktree, SidebarStash? selection, Func<Task<bool>> confirm,
-        Func<bool>? current, CancellationToken token)
+        Func<bool>? current, CancellationToken token, SidebarBranch? expectedBranch)
     {
         if (!GitSidebarMutationCommand.ActionSlot.Wait(0))
             return new(false, "Another Git sidebar action is in progress.");
@@ -34,6 +55,8 @@ internal sealed class GitSidebarStashActions(Func<Task>? afterPop = null)
         try
         {
             target = await ResolveAsync(worktree, token);
+            var branch = await CaptureBranchAsync(target.Root, token);
+            if (branch is null || (expectedBranch is not null && branch != expectedBranch)) return BranchChanged();
             var originalList = await ListAsync(target, token);
             if (selection is not null && !Matches(originalList, selection)) return Changed();
             if (current?.Invoke() == false) return Changed();
@@ -50,7 +73,8 @@ internal sealed class GitSidebarStashActions(Func<Task>? afterPop = null)
                 GitSidebarWindowsPath.OpenFile(link, false) ?? throw new IOException("The linked worktree pointer is missing.");
             var stableTarget = await ResolveAsync(worktree, token);
             if (stableTarget != target) return Changed();
-            var head = (await git.TextAsync(target.Root, token, "rev-parse", "--verify", "HEAD^{commit}")).Trim();
+            if (branch != await CaptureBranchAsync(target.Root, token)) return BranchChanged();
+            var head = branch.Head;
             var status = WorktreeChangeReviewService.ParseStatus(await review.RunStatusWithoutFiltersAsync(target.Root, token));
             if (status.Any(file => file.Status == ReviewStatus.Conflicted))
                 return new(false, "Resolve unmerged files before using stash actions.");
@@ -58,6 +82,7 @@ internal sealed class GitSidebarStashActions(Func<Task>? afterPop = null)
             if (selection is null)
             {
                 if (status.Count == 0) return new(false, "No changes to stash.");
+                if (branch != await CaptureBranchAsync(target.Root, token)) return BranchChanged();
                 if (current?.Invoke() == false) return Changed();
                 dispatched = true;
                 await git.RunAsync(target.Root, token, "stash", "push", "--include-untracked");
@@ -80,7 +105,7 @@ internal sealed class GitSidebarStashActions(Func<Task>? afterPop = null)
             if (!originalList.SequenceEqual(capturedList) || !Matches(capturedList, selection) ||
                 current?.Invoke() == false) return Changed();
             dispatched = true;
-            return await PopWithPrivateIndexAsync(target, selection, before, touched, staged, capturedList, head, current, token);
+            return await PopWithPrivateIndexAsync(target, selection, before, touched, staged, capturedList, branch, current, token);
         }
         catch (Exception e) when (e is IOException or Win32Exception or UnauthorizedAccessException or InvalidOperationException or
             ArgumentException or TimeoutException or OperationCanceledException)
@@ -93,7 +118,7 @@ internal sealed class GitSidebarStashActions(Func<Task>? afterPop = null)
 
     private async Task<SidebarActionResult> PopWithPrivateIndexAsync(Target target, SidebarStash selection,
         Dictionary<string, string> before, HashSet<string> touched, HashSet<string> staged,
-        IReadOnlyList<SidebarStash> capturedList, string head, Func<bool>? current, CancellationToken token)
+        IReadOnlyList<SidebarStash> capturedList, SidebarBranch branch, Func<bool>? current, CancellationToken token)
     {
         // The real index stays reserved. Native Pop can stage additions in its
         // private copy; dropping that copy leaves the restored files unstaged.
@@ -104,10 +129,10 @@ internal sealed class GitSidebarStashActions(Func<Task>? afterPop = null)
             using (var source = GitSidebarWindowsPath.OpenFile(target.Index, false) ?? throw new IOException("Git index is missing."))
             using (var copy = new FileStream(scratch, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 await source.CopyToAsync(copy, token);
-            if (head != (await git.TextAsync(target.Root, token, "rev-parse", "--verify", "HEAD^{commit}")).Trim())
-                return Changed();
             var currentList = await ListAsync(target, token);
-            if (!capturedList.SequenceEqual(currentList) || current?.Invoke() == false) return Changed();
+            if (!capturedList.SequenceEqual(currentList)) return Changed();
+            if (branch != await CaptureBranchAsync(target.Root, token)) return BranchChanged();
+            if (current?.Invoke() == false) return Changed();
             try
             {
                 await git.RunWithPrivateIndexAsync(target.Root, scratch, token,
@@ -119,7 +144,7 @@ internal sealed class GitSidebarStashActions(Func<Task>? afterPop = null)
                 var rows = await ReadPrivateIndexRowsAsync(target, scratch, recovery.Token);
                 var hasConflict = rows.Values.Any(values => values.Any(value => !value.EndsWith(" 0", StringComparison.Ordinal)));
                 if (hasConflict && ExistingStagingIntact(rows, before, staged) &&
-                    head == (await git.TextAsync(target.Root, recovery.Token, "rev-parse", "--verify", "HEAD^{commit}")).Trim())
+                    branch == await CaptureBranchAsync(target.Root, recovery.Token))
                     File.Move(scratch, target.Index, overwrite: true);
                 throw;
             }
@@ -237,5 +262,6 @@ internal sealed class GitSidebarStashActions(Func<Task>? afterPop = null)
     private static bool PathsOverlap(string one, string two) => WorktreePath.Comparer.Equals(one, two) ||
         one.StartsWith(two + "/", StringComparison.OrdinalIgnoreCase) || two.StartsWith(one + "/", StringComparison.OrdinalIgnoreCase);
     private static SidebarActionResult Changed() => new(false, "The selected worktree or stash changed. Choose the action again.");
+    private static SidebarActionResult BranchChanged() => new(false, "Branch or HEAD changed. Refresh worktrees and reopen the stash menu.");
     private sealed record Target(string Root, string GitDir, string CommonDir, string Index);
 }

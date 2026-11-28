@@ -16,7 +16,7 @@ public partial class MainWindow
     {
         var menu = new ContextMenu();
         AutomationProperties.SetName(menu, "Branch stash actions");
-        var stash = new MenuItem { Header = "Stash All Changes…" };
+        var stash = new MenuItem { Header = "Stash All Changes…", Tag = "StashAll", IsEnabled = false };
         var latest = new MenuItem { Header = "Pop Latest…", Tag = "PopLatest", IsEnabled = false };
         var selected = new MenuItem { Header = "Pop Stash…", Tag = "PopStash", IsEnabled = false };
         stash.Click += StashAllChanges_Click;
@@ -57,6 +57,17 @@ public partial class MainWindow
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
         try
         {
+            var identity = await stashActions.CaptureBranchAsync(entry.Path, timeout.Token);
+            if (!string.Equals(identity?.Name, entry.Branch, StringComparison.Ordinal))
+            {
+                if (menu.IsOpen && ReferenceEquals(capture, menu.Tag))
+                {
+                    capture.Error = "Branch or HEAD changed. Refresh worktrees and reopen the stash menu.";
+                    SetPopAvailability(menu, capture);
+                }
+                return;
+            }
+            capture.Identity = identity;
             capture.Entries = await stashActions.ListAsync(entry.Path, timeout.Token);
             if (menu.IsOpen && ReferenceEquals(capture, menu.Tag)) SetPopAvailability(menu, capture);
         }
@@ -65,7 +76,8 @@ public partial class MainWindow
         {
             if (menu.IsOpen && ReferenceEquals(capture, menu.Tag))
             {
-                capture.Error = "Stashes could not be read. Reopen the menu to refresh.";
+                capture.Identity = null;
+                capture.Error = "Branch or stashes could not be verified. Refresh and reopen the menu.";
                 SetPopAvailability(menu, capture);
             }
         }
@@ -73,11 +85,12 @@ public partial class MainWindow
 
     private static void SetPopAvailability(ContextMenu menu, StashMenuCapture capture)
     {
-        var help = capture.Error ?? (capture.Entries is null ? "Reading stashes…" :
+        var help = capture.Error ?? (capture.Entries is null ? "Verifying branch and reading stashes…" :
             capture.Entries.Count == 0 ? "No stashes in this repository." : string.Empty);
-        foreach (var item in menu.Items.OfType<MenuItem>().Where(item => item.Tag is "PopLatest" or "PopStash"))
+        foreach (var item in menu.Items.OfType<MenuItem>().Where(item => item.Tag is "StashAll" or "PopLatest" or "PopStash"))
         {
-            item.IsEnabled = capture.Entries is { Count: > 0 };
+            item.IsEnabled = capture.Identity is not null && capture.Entries is not null &&
+                (item.Tag is "StashAll" || capture.Entries.Count > 0);
             item.ToolTip = help.Length == 0 ? null : help;
             ToolTipService.SetShowOnDisabled(item, true);
             AutomationProperties.SetHelpText(item, help);
@@ -95,30 +108,34 @@ public partial class MainWindow
 
     private async void StashAllChanges_Click(object sender, RoutedEventArgs e)
     {
-        if (StashContextEntry(sender) is { } entry) await RunSidebarStashAsync(entry, null);
+        if (StashContextEntry(sender) is { } entry && StashIdentity(sender) is { } identity)
+            await RunSidebarStashAsync(entry, null, identity);
     }
 
     private async void PopLatestStash_Click(object sender, RoutedEventArgs e)
     {
-        if (StashContextEntry(sender) is { } entry && StashEntries(sender, entry) is { Count: > 0 } list)
-            await RunSidebarStashAsync(entry, list[0]);
+        if (StashContextEntry(sender) is { } entry && StashIdentity(sender) is { } identity && StashEntries(sender, entry) is { Count: > 0 } list)
+            await RunSidebarStashAsync(entry, list[0], identity);
     }
 
     private async void PopSelectedStash_Click(object sender, RoutedEventArgs e)
     {
-        if (StashContextEntry(sender) is not { } entry || StashEntries(sender, entry) is not { Count: > 0 } list)
+        if (StashContextEntry(sender) is not { } entry || StashIdentity(sender) is not { } identity || StashEntries(sender, entry) is not { Count: > 0 } list)
             return;
         var workspaceAtPickerOpen = project;
         var selection = PickStash(entry.Path, list);
         if (selection is not null && ReferenceEquals(project, workspaceAtPickerOpen))
-            await RunSidebarStashAsync(entry, selection);
+            await RunSidebarStashAsync(entry, selection, identity);
     }
+
+    private static SidebarBranch? StashIdentity(object sender) =>
+        (sender as MenuItem)?.Parent is ContextMenu { Tag: StashMenuCapture capture } ? capture.Identity : null;
 
     private static IReadOnlyList<SidebarStash>? StashEntries(object sender, WorktreeNavigationEntry entry) =>
         sender is MenuItem { Parent: ContextMenu { Tag: StashMenuCapture capture } } &&
         WorktreePath.Comparer.Equals(capture.Target, entry.Path) ? capture.Entries : null;
 
-    private async Task RunSidebarStashAsync(WorktreeNavigationEntry entry, SidebarStash? stash)
+    private async Task RunSidebarStashAsync(WorktreeNavigationEntry entry, SidebarStash? stash, SidebarBranch identity)
     {
         if (!IsLoaded || worktreeActionCancellation is not null || workspaceMutationGate.IsEntered) return;
         var selection = project;
@@ -135,8 +152,8 @@ public partial class MainWindow
             MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK);
 
         var result = stash is null
-            ? await stashActions.StashAllAsync(entry.Path, Confirm, StillCurrent, token)
-            : await stashActions.PopAsync(entry.Path, stash, Confirm, StillCurrent, token);
+            ? await stashActions.StashAllAsync(entry.Path, Confirm, StillCurrent, token, identity)
+            : await stashActions.PopAsync(entry.Path, stash, Confirm, StillCurrent, token, identity);
         if (StillCurrent() && reviewSidebar is { } sidebar)
         {
             sidebar.SetActionStatus(result.Message);
@@ -179,6 +196,7 @@ public partial class MainWindow
         internal string Target { get; } = target;
         internal string Branch { get; } = branch;
         internal ProjectContext Project { get; } = project;
+        internal SidebarBranch? Identity { get; set; }
         internal IReadOnlyList<SidebarStash>? Entries { get; set; }
         internal string? Error { get; set; }
     }
