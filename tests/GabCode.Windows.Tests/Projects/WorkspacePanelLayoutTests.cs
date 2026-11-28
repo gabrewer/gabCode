@@ -265,6 +265,17 @@ public sealed class WorkspacePanelLayoutTests
     }
 
     [Fact]
+    public void Partly_clipped_float_stays_on_the_display_it_intersects()
+    {
+        var layout = WorkspacePanelLayout.Default();
+        layout.Float("review");
+        layout.Review.Left = 3800;
+        layout.Review.Top = 30;
+        layout.RecoverFloating([(0d, 0d, 1920d, 1080d), (1920d, 0d, 1920d, 1080d)]);
+        Assert.Equal(3540, layout.Review.Left);
+    }
+
+    [Fact]
     public void Recover_floating_keeps_valid_second_monitor_position()
     {
         var layout = WorkspacePanelLayout.Default();

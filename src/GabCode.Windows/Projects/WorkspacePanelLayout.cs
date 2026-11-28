@@ -47,11 +47,20 @@ internal sealed class WorkspacePanelLayout
         {
             if (!panel.IsFloating) continue;
             if (displays.Any(d => panel.Left >= d.Left && panel.Top >= d.Top && panel.Left + panel.Width <= d.Left + d.Width && panel.Top + panel.Height <= d.Top + d.Height)) continue;
-            var primary = displays[0];
-            panel.Width = Math.Min(panel.Width, primary.Width);
-            panel.Height = Math.Min(panel.Height, primary.Height);
-            panel.Left = Math.Clamp(panel.Left, primary.Left, primary.Left + primary.Width - panel.Width);
-            panel.Top = Math.Clamp(panel.Top, primary.Top, primary.Top + primary.Height - panel.Height);
+            // Prefer the display that already contains the most of this float. A completely
+            // disconnected/off-screen rectangle falls back to the primary (first) work area.
+            var best = displays[0];
+            var bestArea = 0d;
+            foreach (var d in displays)
+            {
+                var overlap = Math.Max(0, Math.Min(panel.Left + panel.Width, d.Left + d.Width) - Math.Max(panel.Left, d.Left)) *
+                    Math.Max(0, Math.Min(panel.Top + panel.Height, d.Top + d.Height) - Math.Max(panel.Top, d.Top));
+                if (overlap > bestArea) { bestArea = overlap; best = d; }
+            }
+            panel.Width = Math.Min(panel.Width, best.Width);
+            panel.Height = Math.Min(panel.Height, best.Height);
+            panel.Left = Math.Clamp(panel.Left, best.Left, best.Left + best.Width - panel.Width);
+            panel.Top = Math.Clamp(panel.Top, best.Top, best.Top + best.Height - panel.Height);
         }
     }
     internal void RecoverFloating(double left, double top, double width, double height) => RecoverFloating([(left, top, width, height)]);
