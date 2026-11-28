@@ -12,8 +12,28 @@ internal sealed class GitSidebarCommandException(int exitCode, string message) :
 
 internal sealed class GitSidebarMutationCommand(string executable = "git")
 {
-    // File and stash actions in all windows share admission. External Git is not bound by it.
-    internal static readonly SemaphoreSlim ActionSlot = new(1, 1);
+    // File and stash actions on one worktree share in-process admission. Different
+    // worktrees are independent here; the stash stack has its own repository guard.
+    private static readonly HashSet<string> ActiveWorktrees = new(WorktreePath.Comparer);
+
+    internal static IDisposable? TryEnterWorktree(string path)
+    {
+        var root = WorktreePath.Normalize(path);
+        lock (ActiveWorktrees) return ActiveWorktrees.Add(root) ? new WorktreeLease(root) : null;
+    }
+
+    private sealed class WorktreeLease(string root) : IDisposable
+    {
+        private string? path = root;
+
+        public void Dispose()
+        {
+            var released = Interlocked.Exchange(ref path, null);
+            if (released is not null)
+                lock (ActiveWorktrees) ActiveWorktrees.Remove(released);
+        }
+    }
+
     private static readonly string[] TargetOverrides =
     [
         "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",

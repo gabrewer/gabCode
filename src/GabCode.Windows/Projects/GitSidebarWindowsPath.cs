@@ -33,10 +33,10 @@ internal sealed class GitSidebarWindowsPath : IDisposable
         catch { lease.Dispose(); throw; }
     }
 
-    internal static FileStream? OpenFile(string path, bool writable, FileMode mode = FileMode.Open)
+    internal static FileStream? OpenFile(string path, bool writable, FileMode mode = FileMode.Open, FileShare sharing = FileShare.Read)
     {
         SafeFileHandle handle;
-        try { handle = Open(path, Read | (writable ? Write : 0), FileShare.Read, mode, BackupSemantics); }
+        try { handle = Open(path, Read | (writable ? Write : 0), sharing, mode, BackupSemantics); }
         catch (Win32Exception e) when (mode == FileMode.Open && e.NativeErrorCode == 2) { return null; }
         try
         {

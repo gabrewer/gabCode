@@ -37,12 +37,12 @@ internal sealed class GitSidebarFileActions
     {
         if (!Available(snapshot, path, action))
             return new(false, "Action is unavailable for this Git file state.");
-        if (!GitSidebarMutationCommand.ActionSlot.Wait(0))
-            return new(false, "Another Git sidebar action is in progress.");
         try
         {
             GitSidebarMutationCommand.RefuseTargetOverrides();
             var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(snapshot.Worktree));
+            using var admission = GitSidebarMutationCommand.TryEnterWorktree(root);
+            if (admission is null) return new(false, "Another Git sidebar action is in progress for this worktree.");
             var target = FilePath(root, path);
             var captured = await ObserveAsync(snapshot, root, path, token);
             if (action == SidebarFileAction.Discard)
@@ -117,7 +117,6 @@ internal sealed class GitSidebarFileActions
         catch (Exception e) when (e is IOException or Win32Exception or UnauthorizedAccessException or
             InvalidOperationException or ArgumentException or TimeoutException)
         { return new(false, $"Git action stopped: {e.Message}"); }
-        finally { GitSidebarMutationCommand.ActionSlot.Release(); }
     }
 
     private async Task<SidebarActionResult> ChangeIndexAsync(ReviewSnapshot snapshot, string root, string path,
