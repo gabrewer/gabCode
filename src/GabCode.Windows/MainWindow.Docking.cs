@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using GabCode.Windows.Projects;
 
@@ -8,6 +9,7 @@ namespace GabCode.Windows;
 public partial class MainWindow
 {
     private string? draggingPanel;
+    private FrameworkElement? dragHeader;
     private Point dragStart;
     private bool dragStarted;
 
@@ -15,6 +17,7 @@ public partial class MainWindow
     {
         if (sender is not FrameworkElement { Tag: string id } header || !header.CaptureMouse()) return;
         draggingPanel = id;
+        dragHeader = header;
         dragStart = header.PointToScreen(e.GetPosition(header));
         dragStarted = false;
         header.Focus();
@@ -62,8 +65,11 @@ public partial class MainWindow
 
     private void DockDrag_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Escape || draggingPanel is null) return;
-        CancelDockDrag();
+        if (e.Key != Key.Escape) return;
+        if (draggingPanel is not null) CancelDockDrag();
+        else if (revealedPanel is { } id && e.OriginalSource is DependencyObject source && IsDockFocus(id, source))
+            DismissDockPanel(id);
+        else return;
         e.Handled = true;
     }
 
@@ -73,12 +79,15 @@ public partial class MainWindow
         draggingPanel = null;
         dragStarted = false;
         DockPreviewText.Visibility = Visibility.Collapsed;
-        Mouse.Capture(null);
+        var header = dragHeader;
+        dragHeader = null;
+        if (header?.IsMouseCaptured == true) header.ReleaseMouseCapture();
     }
 
     private void ResetDockLayout_Click(object sender, RoutedEventArgs e)
     {
         if (project is null) return;
+        revealedPanel = null;
         dockLayout.Reset();
         MoveDockPanel("navigation", PanelEdge.Left);
         MoveDockPanel("review", PanelEdge.Right);
@@ -88,9 +97,17 @@ public partial class MainWindow
         if (project is null || sender is not MenuItem { Tag: string tag }) return;
         var parts = tag.Split(':');
         if (parts.Length != 2) return;
-        if (parts[1] == "float") FloatDockPanel(parts[0]);
-        else if (parts[1] is "increase" or "decrease") ResizeDockPanel(parts[0], parts[1] == "increase" ? 25 : -25);
-        else MoveDockPanel(parts[0], parts[1] switch { "left" => PanelEdge.Left, "right" => PanelEdge.Right, "bottom" => PanelEdge.Bottom, _ => throw new ArgumentException("Invalid dock edge.") });
+        var id = parts[0];
+        switch (parts[1])
+        {
+            case "dismiss": DismissDockPanel(id); break;
+            case "float": FloatDockPanel(id); FocusDockOptions(id); break;
+            case "increase": ResizeDockPanel(id, 25); break;
+            case "decrease": ResizeDockPanel(id, -25); break;
+            case "left": MoveDockPanel(id, PanelEdge.Left); FocusDockOptions(id); break;
+            case "right": MoveDockPanel(id, PanelEdge.Right); FocusDockOptions(id); break;
+            case "bottom": MoveDockPanel(id, PanelEdge.Bottom); FocusDockOptions(id); break;
+        }
     }
     private WorkspacePanelLayout dockLayout = WorkspacePanelLayout.Default();
     private readonly WorkspacePanelLayoutStore dockStore;
@@ -109,19 +126,21 @@ public partial class MainWindow
         RegisterName(left.Name, left); RegisterName(right.Name, right); RegisterName(bottom.Name, bottom);
         TerminalWorkspace.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         TerminalWorkspace.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Grid.SetColumn(left, 0); Grid.SetColumn(right, 4); Grid.SetColumnSpan(bottom, 5); Grid.SetRow(bottom, 1);
-        left.SizeChanged += (_, _) => { if (left.Children.Count != 0 && left.ActualWidth >= 190) { if (dockLayout.Navigation.Edge == PanelEdge.Left && !dockLayout.Navigation.IsFloating) dockLayout.Navigation.Size = left.ActualWidth; else if (dockLayout.Review.Edge == PanelEdge.Left && !dockLayout.Review.IsFloating) dockLayout.Review.Size = left.ActualWidth; } };
-        right.SizeChanged += (_, _) => { if (right.Children.Count != 0 && right.ActualWidth >= 230) { if (dockLayout.Review.Edge == PanelEdge.Right && !dockLayout.Review.IsFloating) dockLayout.Review.Size = right.ActualWidth; else if (dockLayout.Navigation.Edge == PanelEdge.Right && !dockLayout.Navigation.IsFloating) dockLayout.Navigation.Size = right.ActualWidth; } };
-        TerminalWorkspace.Children.Add(left); TerminalWorkspace.Children.Add(right); TerminalWorkspace.Children.Add(bottom);
-        left.Children.Add(WorktreeSidebar); right.Children.Add(ReviewPanelBorder);
+        CreateDockRail(PanelEdge.Left, left, column: 0);
+        CreateDockRail(PanelEdge.Right, right, column: 4);
+        CreateDockRail(PanelEdge.Bottom, bottom, column: 0, row: 1, columnSpan: 5);
+        left.Children.Add(WorktreeSidebar);
+        right.Children.Add(ReviewPanelBorder);
+        CreateDockTabs();
         TerminalWorkspace.SizeChanged += (_, _) => UpdateDockHostVisibility();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DockDisplaySettingsChanged;
-        UpdateDockHostVisibility();
+        UpdateDockPresentation();
     }
 
     private FrameworkElement DockView(string id) => id switch { "navigation" => WorktreeSidebar, "review" => ReviewPanelBorder, _ => throw new ArgumentException("Unknown panel", nameof(id)) };
     internal void MoveDockPanel(string id, PanelEdge edge)
     {
+        if (ownerClosing) return;
         EnsureDockHosts();
         var view = DockView(id);
         if (floatingPanels.Remove(id, out var floating))
@@ -132,39 +151,96 @@ public partial class MainWindow
         if (view.Parent is Panel parent) parent.Children.Remove(view);
         dockLayout.Move(id, edge);
         DockHost(edge)!.Children.Add(view);
-        UpdateDockHostVisibility();
+        UpdateDockPresentation();
     }
     private void ResizeDockPanel(string id, double delta)
     {
         EnsureDockHosts();
-        var panel = id == "navigation" ? dockLayout.Navigation : id == "review" ? dockLayout.Review : throw new ArgumentException("Unknown panel.", nameof(id));
-        panel.Size = Math.Clamp(panel.Size + delta, 190, 430);
-        if (panel.IsFloating && floatingPanels.TryGetValue(id, out var window)) window.Width = Math.Max(window.MinWidth, Math.Min(window.Width + delta, SystemParameters.WorkArea.Width));
-        else UpdateDockHostVisibility();
+        var panel = DockState(id);
+        if (panel.IsFloating && floatingPanels.TryGetValue(id, out var window))
+        {
+            window.Width = Math.Clamp(window.ActualWidth + delta, window.MinWidth, 2000);
+            window.Height = Math.Clamp(window.ActualHeight + delta, window.MinHeight, 2000);
+        }
+        else
+        {
+            var depth = DockHost(panel.Edge) is { } host
+                ? panel.Edge == PanelEdge.Bottom ? host.ActualHeight : host.ActualWidth
+                : panel.Size;
+            ResizeDockEdge(panel.Edge, (depth > 0 ? depth : panel.Size) + delta, id);
+            UpdateDockHostVisibility();
+        }
     }
+    private void DockSideSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (!e.Canceled) CaptureDockSide(sender);
+    }
+
+    private void DockSideSplitter_KeyUp(object sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Left or Key.Right) CaptureDockSide(sender);
+    }
+
+    private void CaptureDockSide(object splitter)
+    {
+        var edge = ReferenceEquals(splitter, LeftDockSplitter) ? PanelEdge.Left : PanelEdge.Right;
+        var column = TerminalWorkspace.ColumnDefinitions[edge == PanelEdge.Left ? 0 : 4].Width;
+        if (!column.IsAbsolute) return;
+        var rail = dockRails[edge].Visibility == Visibility.Visible ? EdgeTabWidth : 0;
+        ResizeDockEdge(edge, column.Value - rail);
+        UpdateDockHostVisibility();
+    }
+
+    private void ResizeDockEdge(PanelEdge edge, double depth, string? target = null)
+    {
+        depth = Math.Clamp(depth, edge == PanelEdge.Bottom ? 130 : 190, 430);
+        foreach (var id in PanelIds)
+        {
+            var state = DockState(id);
+            if (!state.IsFloating && state.Edge == edge && (id == target || DockView(id).Visibility == Visibility.Visible))
+                state.Size = depth;
+        }
+    }
+
     private void UpdateDockHostVisibility()
     {
-        var left = DockHost(PanelEdge.Left)!;
-        var right = DockHost(PanelEdge.Right)!;
+        bool HasVisible(PanelEdge edge) => DockHost(edge)!.Children.OfType<UIElement>().Any(panel => panel.Visibility == Visibility.Visible);
+        double Desired(PanelEdge edge, double min, double max)
+        {
+            var panels = PanelIds.Where(id => DockState(id) is { IsFloating: false } p && p.Edge == edge && DockView(id).Visibility == Visibility.Visible);
+            return Math.Clamp(panels.Select(id => DockState(id).Size).DefaultIfEmpty(min).Max(), min, max);
+        }
+        double Rail(PanelEdge edge) => dockRails[edge].Visibility == Visibility.Visible ? EdgeTabWidth : 0;
+
+        var hasBottom = HasVisible(PanelEdge.Bottom);
         var bottom = DockHost(PanelEdge.Bottom)!;
-        bottom.Visibility = bottom.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        bottom.Visibility = hasBottom ? Visibility.Visible : Visibility.Collapsed;
+        DockMainTerminalRow.MinHeight = hasBottom ? 175 : 250;
+        DockLowerTerminalRow.MinHeight = hasBottom ? 135 : 190;
         var height = TerminalWorkspace.ActualHeight > 0 ? TerminalWorkspace.ActualHeight : MinHeight - 70;
-        var bottomSize = Math.Clamp(dockLayout.Navigation.Edge == PanelEdge.Bottom && !dockLayout.Navigation.IsFloating ? dockLayout.Navigation.Size : dockLayout.Review.Size, 140, Math.Clamp(height - 370, 140, 430));
-        ((FrameworkElement)bottom).Height = bottomSize;
-        DockMainTerminalRow.MinHeight = bottom.Children.Count > 0 ? 175 : 250;
-        DockLowerTerminalRow.MinHeight = bottom.Children.Count > 0 ? 135 : 190;
-        TerminalWorkspace.ColumnDefinitions[0].MinWidth = left.Children.Count == 0 ? 0 : 190;
-        var available = Math.Max(500, (TerminalWorkspace.ActualWidth > 0 ? TerminalWorkspace.ActualWidth : MinWidth) - 510);
-        var leftSize = left.Children.Count == 0 ? 0 : Math.Clamp(dockLayout.Navigation.Edge == PanelEdge.Left && !dockLayout.Navigation.IsFloating ? dockLayout.Navigation.Size : dockLayout.Review.Size, 190, Math.Min(350, available - (right.Children.Count == 0 ? 0 : 230)));
-        TerminalWorkspace.ColumnDefinitions[0].Width = new GridLength(leftSize);
-        TerminalWorkspace.ColumnDefinitions[1].Width = new GridLength(left.Children.Count == 0 ? 0 : 5);
-        TerminalWorkspace.ColumnDefinitions[4].MinWidth = right.Children.Count == 0 ? 0 : 230;
-        TerminalWorkspace.ColumnDefinitions[4].Width = right.Children.Count == 0 ? new GridLength(0) : new GridLength(Math.Clamp(dockLayout.Review.Edge == PanelEdge.Right && !dockLayout.Review.IsFloating ? dockLayout.Review.Size : dockLayout.Navigation.Size, 230, Math.Min(430, available - leftSize)));
-        TerminalWorkspace.ColumnDefinitions[3].Width = new GridLength(right.Children.Count == 0 ? 0 : 5);
+        bottom.Height = hasBottom ? Desired(PanelEdge.Bottom, 130, Math.Clamp(height - 365 - Rail(PanelEdge.Bottom), 130, 430)) : 0;
+
+        var leftRail = Rail(PanelEdge.Left);
+        var rightRail = Rail(PanelEdge.Right);
+        var width = TerminalWorkspace.ActualWidth > 0 ? TerminalWorkspace.ActualWidth : MinWidth;
+        var available = Math.Max(490, width - 510) - leftRail - rightRail;
+        var leftVisible = HasVisible(PanelEdge.Left);
+        var rightVisible = HasVisible(PanelEdge.Right);
+        var left = leftVisible ? Desired(PanelEdge.Left, 190, Math.Clamp(available - (rightVisible ? 190 : 0), 190, 350)) : 0;
+        var right = rightVisible ? Desired(PanelEdge.Right, 190, Math.Clamp(available - left, 190, 430)) : 0;
+        TerminalWorkspace.ColumnDefinitions[0].MinWidth = (leftVisible ? 190 : 0) + leftRail;
+        TerminalWorkspace.ColumnDefinitions[0].Width = new GridLength(left + leftRail);
+        TerminalWorkspace.ColumnDefinitions[1].Width = new GridLength(leftVisible ? 5 : 0);
+        LeftDockSplitter.Visibility = leftVisible ? Visibility.Visible : Visibility.Collapsed;
+        TerminalWorkspace.ColumnDefinitions[4].MinWidth = (rightVisible ? 190 : 0) + rightRail;
+        TerminalWorkspace.ColumnDefinitions[4].Width = new GridLength(right + rightRail);
+        TerminalWorkspace.ColumnDefinitions[3].Width = new GridLength(rightVisible ? 5 : 0);
+        RightDockSplitter.Visibility = rightVisible ? Visibility.Visible : Visibility.Collapsed;
     }
+
     internal void FloatDockPanel(string id) => FloatDockPanelAt(id, null);
 
-    private void FloatDockPanelAt(string id, Point? screen)
+    private void FloatDockPanelAt(string id, Point? screen, bool activate = true)
     {
         EnsureDockHosts();
         if (ownerClosing) return;
@@ -183,15 +259,16 @@ public partial class MainWindow
         }
         var view = DockView(id);
         if (view.Parent is Panel parent) parent.Children.Remove(view);
-        UpdateDockHostVisibility();
+        if (revealedPanel == id) revealedPanel = null;
         dockLayout.Float(id);
-        var panel = id == "navigation" ? dockLayout.Navigation : dockLayout.Review;
+        var panel = DockState(id);
+        UpdateDockPresentation();
         if (screen is { } drop) { panel.Left = drop.X - 24; panel.Top = drop.Y - 20; }
         var work = PanelWindowGeometry.WorkAreas();
         if (work.Count != 0) dockLayout.RecoverFloating(work);
         var floating = new Window
         {
-            Owner = this, Title = id == "navigation" ? "Worktrees" : "Review", ShowInTaskbar = false,
+            Owner = this, Title = DockPanelLabel(id), ShowInTaskbar = false, ShowActivated = activate,
             MinWidth = 160, MinHeight = 160, Width = 300, Height = 500,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = view
         };
@@ -235,12 +312,13 @@ public partial class MainWindow
     private void RestoreDockLayout()
     {
         if (activeWorkspacePath is null) return;
-        dockLayout = dockStore.Read(activeWorkspacePath);
+        try { dockLayout = dockStore.Read(activeWorkspacePath); }
+        catch (ArgumentException) { dockLayout = WorkspacePanelLayout.Default(); }
         var savedNavigationFloat = dockLayout.Navigation.IsFloating;
         var savedReviewFloat = dockLayout.Review.IsFloating;
         MoveDockPanel("navigation", dockLayout.Navigation.Edge);
         MoveDockPanel("review", dockLayout.Review.Edge);
-        if (savedNavigationFloat) FloatDockPanel("navigation");
-        if (savedReviewFloat) FloatDockPanel("review");
+        if (savedNavigationFloat) FloatDockPanelAt("navigation", null, activate: false);
+        if (savedReviewFloat) FloatDockPanelAt("review", null, activate: false);
     }
 }

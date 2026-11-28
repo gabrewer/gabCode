@@ -72,6 +72,12 @@ The pinned Windows Terminal WPF control is evaluated separately from the current
 
 See the [dependency record](Documentation/dependencies/windows-terminal-wpf.md) for the exact source pin, build prerequisites, accepted limitations, and integration boundary; do not substitute an unofficial package.
 
+### Windows workspace panels
+
+In an open workspace, use **View → Worktrees panel** or **View → Review panel** to dock left, right, or bottom; float; change size; or toggle **Pinned**. The panel's **Options** button offers the same controls inside a floating window. You can also drag the panel title and follow the destination preview; **Esc** cancels the drag. Closing a floating window returns that panel to its previous dock edge.
+
+An unpinned panel becomes a labeled edge tab. Activate it with Enter or Space to reveal it; **Esc** inside the panel returns focus to the tab. Working inside the panel or its options menu keeps it open, while moving focus away hides it. On Windows the temporary reveal reserves space rather than covering the terminals. **View → Reset panel layout** restores the default positions, sizes, and pin state. The layout is local to the user and workspace; changing it does not move or restart the terminal sessions.
+
 ## macOS development
 
 The macOS client uses SwiftUI, AppKit, and Swift. Its baseline is an Apple Silicon Mac running macOS 26.0 or later with Xcode 26.6, the macOS 26.5 SDK, and Swift 6.3.3.
