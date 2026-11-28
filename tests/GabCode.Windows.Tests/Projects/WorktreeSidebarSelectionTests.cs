@@ -236,7 +236,11 @@ public sealed class WorktreeSidebarSelectionTests
                     Assert.Same(navigation.Parent, reviewBorder.Parent);
                     Assert.True(navigation.ActualHeight > 100);
                     Assert.True(reviewBorder.ActualHeight > 100);
+                    review.RequestRefresh();
+                    Assert.True(review.IsRefreshing);
                     window.FloatDockPanel("review");
+                    await WaitUntilAsync(() => !review.IsRefreshing && review.HasFreshSnapshot);
+                    Assert.Equal(WorktreePath.Normalize(root), window.ProjectFolder);
                     Assert.Same(first, window.PiTerminal);
                     Assert.Same(second, window.CommandsTerminal);
                     Assert.Equal(firstPid, first.ProcessId);
@@ -310,6 +314,7 @@ public sealed class WorktreeSidebarSelectionTests
                     first.FloatDockPanel("navigation");
                     second.MoveDockPanel("review", PanelEdge.Bottom);
                     second.FloatDockPanel("review");
+                    second.SetDockPinned("navigation", false);
                     Assert.Single(first.OwnedWindows.OfType<Window>(), w => w.IsVisible);
                     var floating = Assert.Single(second.OwnedWindows.OfType<Window>(), w => w.IsVisible);
 
@@ -345,7 +350,26 @@ public sealed class WorktreeSidebarSelectionTests
                     Assert.True(restored.Review.IsFloating);
                     Assert.Equal(PanelEdge.Bottom, restored.Review.LastDock);
                     Assert.False(floating.IsVisible);
+                    Assert.False(restored.Navigation.IsPinned);
                     Assert.Equal(descriptorBefore, File.ReadAllText(descriptor));
+
+                    var reopened = CreateWindow();
+                    var reopenedClosed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    reopened.Closed += (_, _) => reopenedClosed.TrySetResult();
+                    try
+                    {
+                        reopened.Show();
+                        Assert.True(await reopened.OpenWorkspaceAsync(descriptor));
+                        var restoredFloat = Assert.Single(reopened.OwnedWindows.OfType<Window>(), w => w.IsVisible);
+                        Assert.Equal("Review", restoredFloat.Title);
+                        Assert.Equal(Visibility.Collapsed, ((FrameworkElement)reopened.FindName("WorktreeSidebar")).Visibility);
+                        Assert.Equal(Visibility.Visible, ((FrameworkElement)reopened.FindName("NavigationDockTab")).Visibility);
+                    }
+                    finally
+                    {
+                        reopened.Close();
+                        await reopenedClosed.Task.WaitAsync(TimeSpan.FromSeconds(6));
+                    }
                 }
                 finally
                 {
