@@ -13,6 +13,10 @@ extension DockPanelID: CaseIterable {
 final class DockPanelHost: ObservableObject {
     @Published private(set) var layout = DockPanelLayout.defaultLayout
     @Published private(set) var preview: DockPanelEdge?
+    private(set) var dragFeedback: (panel: DockPanelID, point: NSPoint)?
+    private(set) var dragBadge: DockDragBadge?
+    static let sideDropWidth: CGFloat = 75
+    static let bottomDropHeight: CGFloat = 65
     @Published private(set) var revealed: Set<DockPanelID> = []
     private var focusMonitor: Any?
     private var edgeControls: [DockPanelID: WeakDockView] = [:]
@@ -21,7 +25,7 @@ final class DockPanelHost: ObservableObject {
     private var windows: [DockPanelID: DockFloatWindow] = [:]
     private weak var owner: NSWindow?
     private(set) var closing = false
-    private var drag: (panel: DockPanelID, start: NSPoint)?
+    private var drag: (panel: DockPanelID, start: NSPoint, windowNumber: Int)?
     private var escapeMonitor: Any?
     private var workspace: URL?
     private var store: DockPanelLayoutStore?
@@ -29,6 +33,7 @@ final class DockPanelHost: ObservableObject {
     func configure(owner: NSWindow, workspace: URL, defaults: UserDefaults) {
         let workspace = workspace.standardizedFileURL
         guard self.owner !== owner || self.workspace != workspace else { return }
+        cancelDrag()
         dismissWindows()
         closing = false
         self.owner = owner
@@ -200,20 +205,30 @@ final class DockPanelHost: ObservableObject {
         hosts.removeAll()
     }
 
-    func beginDrag(_ panel: DockPanelID, at point: NSPoint) {
-        guard !closing else { return }
+    func beginDrag(_ panel: DockPanelID, at point: NSPoint, from source: NSWindow? = nil) {
+        guard !closing, let source = source ?? owner else { return }
         cancelDrag()
-        drag = (panel, point)
+        drag = (panel, point, source.windowNumber)
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard event.keyCode == 53, self?.drag != nil else { return event }
-            self?.cancelDrag()
+            guard let self, let drag = self.drag, event.keyCode == 53, event.windowNumber == drag.windowNumber else { return event }
+            self.cancelDrag()
             return nil
         }
     }
 
     func updateDrag(at point: NSPoint) {
-        guard let drag, hypot(point.x - drag.start.x, point.y - drag.start.y) > 6 else { return }
-        preview = edge(at: point)
+        guard let drag else { return }
+        let moved = hypot(point.x - drag.start.x, point.y - drag.start.y) > 6
+        guard moved || dragBadge != nil else { return }
+        let target = moved ? edge(at: point) : nil
+        if preview != target { preview = target }
+        dragFeedback = (drag.panel, point)
+        let badge = dragBadge ?? DockDragBadge(title: drag.panel.title)
+        badge.follow(point)
+        if dragBadge == nil {
+            dragBadge = badge
+            badge.orderFrontRegardless()
+        }
     }
 
     func finishDrag(at point: NSPoint) {
@@ -230,6 +245,9 @@ final class DockPanelHost: ObservableObject {
 
     func cancelDrag() {
         drag = nil
+        dragBadge?.close()
+        dragBadge = nil
+        dragFeedback = nil
         if preview != nil { preview = nil }
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor); self.escapeMonitor = nil }
     }
@@ -253,9 +271,9 @@ final class DockPanelHost: ObservableObject {
         guard let owner else { return nil }
         let frame = owner.contentRect(forFrameRect: owner.frame)
         guard frame.contains(point) else { return owner.frame.contains(point) ? nil : .floating }
-        if point.y - frame.minY < 65 { return .bottom }
-        if point.x - frame.minX < 75 { return .left }
-        if frame.maxX - point.x < 75 { return .right }
+        if point.y - frame.minY < Self.bottomDropHeight { return .bottom }
+        if point.x - frame.minX < Self.sideDropWidth { return .left }
+        if frame.maxX - point.x < Self.sideDropWidth { return .right }
         return nil
     }
 
@@ -318,6 +336,45 @@ struct DockEdgeControl: NSViewRepresentable {
         let panel: DockPanelID
         init(manager: DockPanelHost, panel: DockPanelID) { self.manager = manager; self.panel = panel }
         @objc func reveal() { manager.reveal(panel) }
+    }
+}
+
+@MainActor
+final class DockDragBadge: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    init(title: String) {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 180, height: 32),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        hidesOnDeactivate = true
+        ignoresMouseEvents = true
+        isExcludedFromWindowsMenu = true
+        level = .floating
+        collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle]
+        contentView = NSHostingView(rootView:
+            Text(title).font(.headline).lineLimit(1).padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+        )
+    }
+
+    func follow(_ point: NSPoint) {
+        let size = frame.size
+        let gap: CGFloat = 14
+        let visible = NSScreen.screens.first(where: { $0.frame.contains(point) })?.visibleFrame
+        var rect = NSRect(x: point.x + gap, y: point.y - size.height - gap, width: size.width, height: size.height)
+        if let visible {
+            if rect.maxX > visible.maxX { rect.origin.x = point.x - size.width - gap }
+            if rect.minY < visible.minY { rect.origin.y = point.y + gap }
+            rect = WorkspaceWindowLayout.fittedFrame(rect, in: visible)
+        }
+        setFrameOrigin(rect.origin)
     }
 }
 
@@ -429,7 +486,7 @@ struct DockPanelDragRegion: NSViewRepresentable {
             event.window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
         }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) { manager?.beginDrag(panel, at: screenPoint(event)) }
+        override func mouseDown(with event: NSEvent) { manager?.beginDrag(panel, at: screenPoint(event), from: window) }
         override func mouseDragged(with event: NSEvent) { manager?.updateDrag(at: screenPoint(event)) }
         override func mouseUp(with event: NSEvent) { manager?.finishDrag(at: screenPoint(event)) }
     }

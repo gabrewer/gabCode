@@ -122,6 +122,9 @@ struct WorkspaceProjectView: View {
                 }
                 .background { floatingDockPanels }
                 .overlay { dockPreview }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+                    docking.cancelDrag()
+                }
                 .onAppear {
                     if let number = windowNumber, let owner = NSApp.window(withWindowNumber: number),
                        let workspace = controller.activeDescriptorURL {
@@ -361,13 +364,23 @@ struct WorkspaceProjectView: View {
     @ViewBuilder
     private var dockPreview: some View {
         if let edge = docking.preview, edge != .floating {
-            let alignment: Alignment = edge == .left ? .leading : edge == .right ? .trailing : .bottom
-            Text("Dock \(edge.rawValue.capitalized)")
-                .font(.headline).padding(12)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary, lineWidth: 2) }
-                .padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
-                .allowsHitTesting(false).accessibilityHidden(true)
+            let alignment: Alignment = edge == .left ? .topLeading : edge == .right ? .topTrailing : .bottom
+            GeometryReader { geometry in
+                let bottomHeight = min(DockPanelHost.bottomDropHeight, geometry.size.height)
+                let width = edge == .bottom ? geometry.size.width : min(DockPanelHost.sideDropWidth, geometry.size.width)
+                let height = edge == .bottom ? bottomHeight : geometry.size.height - bottomHeight
+                let labelAlignment: Alignment = edge == .left ? .leading : edge == .right ? .trailing : .center
+                Rectangle().fill(Color.accentColor.opacity(0.22))
+                    .frame(width: width, height: height)
+                    .overlay { Rectangle().strokeBorder(Color.accentColor, lineWidth: 2) }
+                    .overlay(alignment: labelAlignment) {
+                        Text("Dock \(edge.rawValue.capitalized)")
+                            .font(.headline).fixedSize().padding(8)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                            .padding(8)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+            }.allowsHitTesting(false).accessibilityHidden(true)
         }
     }
 
