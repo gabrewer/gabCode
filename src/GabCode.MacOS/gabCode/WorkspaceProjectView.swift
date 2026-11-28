@@ -291,7 +291,11 @@ struct WorkspaceProjectView: View {
                 HStack(spacing: 0) {
                     if edge == .right && visible { sideDivider(edge, width: actual, minimum: minOwn, maximum: maximum, opposite: otherVisible ? allocated.right : 0) }
                     VStack(spacing: 1) {
-                        ForEach(panels, id: \.self) { dockedPanelOrTab($0) }
+                        ForEach(panels, id: \.self) { panel in
+                            dockedPanelOrTab(panel) { delta in
+                                docking.resize(panel, by: delta, renderedWidth: actual, maximum: maximum, oppositeWidth: otherVisible ? allocated.right : nil)
+                            }
+                        }
                     }.frame(width: visible ? actual : 150).clipped()
                     if edge == .left && visible { sideDivider(edge, width: actual, minimum: minOwn, maximum: maximum, opposite: otherVisible ? allocated.right : 0) }
                 }
@@ -306,13 +310,13 @@ struct WorkspaceProjectView: View {
     }
 
     @ViewBuilder
-    private func dockedPanelOrTab(_ panel: DockPanelID) -> some View {
+    private func dockedPanelOrTab(_ panel: DockPanelID, resize: ((CGFloat) -> Void)? = nil) -> some View {
         if docking.state(panel).pinned {
-            dockPanel(panel)
+            dockPanel(panel, resize: resize)
         } else {
             VStack(spacing: 0) {
                 DockEdgeControl(manager: docking, panel: panel).frame(height: 28)
-                if docking.isPanelVisible(panel) { dockPanel(panel) }
+                if docking.isPanelVisible(panel) { dockPanel(panel, resize: resize) }
             }
         }
     }
@@ -323,7 +327,7 @@ struct WorkspaceProjectView: View {
         }
     }
 
-    private func dockPanel(_ panel: DockPanelID, floating: Bool = false) -> some View {
+    private func dockPanel(_ panel: DockPanelID, floating: Bool = false, resize: ((CGFloat) -> Void)? = nil) -> some View {
         DockRetainedPanel(manager: docking, panel: panel, content: AnyView(
             VStack(spacing: 0) {
                 HStack(spacing: 4) {
@@ -349,8 +353,8 @@ struct WorkspaceProjectView: View {
                             }
                         }
                         Divider()
-                        Button("Increase Size") { docking.resize(panel, by: 24) }
-                        Button("Decrease Size") { docking.resize(panel, by: -24) }
+                        Button("Increase Size") { if let resize { resize(24) } else { docking.resize(panel, by: 24) } }
+                        Button("Decrease Size") { if let resize { resize(-24) } else { docking.resize(panel, by: -24) } }
                         Button("Reset Layout") { docking.resetLayout() }
                     } label: { Image(systemName: "rectangle.3.group") }
                     .menuStyle(.borderlessButton)

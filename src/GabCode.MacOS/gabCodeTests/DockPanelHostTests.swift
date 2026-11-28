@@ -120,6 +120,41 @@ final class DockPanelHostTests: XCTestCase {
         XCTAssertEqual(manager.state(.navigation).size, 320, accuracy: 0.1)
     }
 
+    func testMenuSizingUsesRenderedWidthAndDoesNotAccumulateAtCap() {
+        let owner = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1161, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+        owner.isReleasedWhenClosed = false
+        defer { owner.close() }
+        let host = DockPanelHost()
+        host.configure(owner: owner, workspace: URL(fileURLWithPath: "/tmp/cap-\(UUID()).gabcode-workspace"), defaults: .standard)
+        host.resizeSide(.left, to: 900)
+        host.resizeSide(.right, to: 240)
+        let actual = WorkspaceWindowLayout.sideColumnWidths(leftRequested: 900, rightRequested: 240, leftMinimum: 190, rightMinimum: 240, availableWidth: 1161).left
+        let max = WorkspaceWindowLayout.sideColumnWidth(requested: .greatestFiniteMagnitude, ownMinimum: 190, otherWidth: 246, availableWidth: 1155)
+        host.resize(.navigation, by: -24, renderedWidth: actual, maximum: max, oppositeWidth: 240)
+        XCTAssertEqual(host.state(.navigation).size, actual - 24, accuracy: 0.01)
+        host.resize(.navigation, by: 24, renderedWidth: actual - 24, maximum: max, oppositeWidth: 240)
+        for _ in 0..<40 { host.resize(.navigation, by: 24, renderedWidth: max, maximum: max, oppositeWidth: 240) }
+        XCTAssertEqual(host.state(.navigation).size, max, accuracy: 0.01)
+        host.resize(.navigation, by: -24, renderedWidth: max, maximum: max, oppositeWidth: 240)
+        XCTAssertEqual(host.state(.navigation).size, max - 24, accuracy: 0.01)
+        XCTAssertEqual(host.state(.review).size, 240)
+    }
+
+    func testMenuSizingSharedColumnUsesLargestPanelMinimum() {
+        let owner = NSWindow(); owner.isReleasedWhenClosed = false
+        defer { owner.close() }
+        let host = DockPanelHost()
+        host.configure(owner: owner, workspace: URL(fileURLWithPath: "/tmp/shared-cap-\(UUID()).gabcode-workspace"), defaults: .standard)
+        host.dock(.review, edge: .left)
+        host.resizeSide(.left, to: 260)
+        host.resize(.navigation, by: -24, renderedWidth: 260, maximum: 500, oppositeWidth: nil)
+        XCTAssertEqual(host.state(.navigation).size, 240)
+        XCTAssertEqual(host.state(.review).size, 240)
+        host.resize(.navigation, by: 24, renderedWidth: 240, maximum: 500, oppositeWidth: nil)
+        XCTAssertEqual(host.state(.navigation).size, 264)
+        XCTAssertEqual(host.state(.review).size, 264)
+    }
+
     func testSideSizingDoesNotChangeBottomSizing() {
         let owner = NSWindow(); owner.isReleasedWhenClosed = false
         defer { owner.close() }
