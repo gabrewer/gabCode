@@ -330,6 +330,11 @@ struct WorkspaceProjectView: View {
                     Text(panel.title).font(.headline).lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .overlay { DockPanelDragRegion(manager: docking, panel: panel).accessibilityHidden(true) }
+                    if panel == .navigation {
+                        worktreeRefreshControls
+                    } else {
+                        reviewRefreshControls
+                    }
                     Menu {
                         Button("Dock Left") { docking.dock(panel, edge: .left) }
                         Button("Dock Right") { docking.dock(panel, edge: .right) }
@@ -422,26 +427,35 @@ struct WorkspaceProjectView: View {
     }
 
     @ViewBuilder
+    private var worktreeRefreshControls: some View {
+        if controller.isRefreshing {
+            ProgressView().controlSize(.small).accessibilityLabel("Refreshing worktrees")
+            Button(controller.refreshCleanupFailed ? "Cleanup failed" : controller.isCancellingRefresh ? "Cancelling…" : "Cancel") { controller.cancelRefresh() }
+                .controlSize(.small)
+                .disabled(controller.isCancellingRefresh || controller.refreshCleanupFailed)
+                .accessibilityLabel(controller.refreshCleanupFailed ? "Worktree refresh cleanup failed" : controller.isCancellingRefresh ? "Cancelling worktree refresh" : "Cancel worktree refresh")
+                .accessibilityIdentifier("cancel-refresh-worktrees")
+        } else {
+            Button { Task { await refreshWorktreesAndCleanupReferences() } } label: { Image(systemName: "arrow.clockwise") }
+                .disabled(terminalRegistry.isClosing || !deletingWorktreePaths.isEmpty)
+                .accessibilityLabel("Refresh Worktrees")
+                .accessibilityIdentifier("refresh-worktrees")
+        }
+    }
+
+    private var reviewRefreshControls: some View {
+        HStack(spacing: 4) {
+            if review.isLoading { ProgressView().controlSize(.small).accessibilityLabel("Refreshing change review") }
+            Button { review.requestRefresh(explicit: true) } label: { Image(systemName: "arrow.clockwise") }
+                .accessibilityLabel("Refresh Changes and History")
+                .accessibilityIdentifier("refresh-change-review")
+                .disabled(review.selectedWorktree == nil)
+        }
+    }
+
+    @ViewBuilder
     private var worktreeSidebar: some View {
         VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                if controller.isRefreshing {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel("Refreshing worktrees")
-                    Button(controller.refreshCleanupFailed ? "Cleanup failed" : controller.isCancellingRefresh ? "Cancelling…" : "Cancel") { controller.cancelRefresh() }
-                        .controlSize(.small)
-                        .disabled(controller.isCancellingRefresh || controller.refreshCleanupFailed)
-                        .accessibilityLabel(controller.refreshCleanupFailed ? "Worktree refresh cleanup failed" : controller.isCancellingRefresh ? "Cancelling worktree refresh" : "Cancel worktree refresh")
-                        .accessibilityIdentifier("cancel-refresh-worktrees")
-                } else {
-                    Button { Task { await refreshWorktreesAndCleanupReferences() } } label: { Image(systemName: "arrow.clockwise") }
-                        .disabled(terminalRegistry.isClosing || !deletingWorktreePaths.isEmpty)
-                        .accessibilityLabel("Refresh Worktrees")
-                        .accessibilityIdentifier("refresh-worktrees")
-                }
-            }.padding(10)
             if let refreshError = controller.refreshError {
                 Text(refreshError.message)
                     .font(.caption)
@@ -453,7 +467,7 @@ struct WorkspaceProjectView: View {
                     .accessibilityIdentifier("refresh-worktrees-error")
             }
             List(selection: $selectedWorktreePath) {
-                Section("Worktrees") {
+                Section {
                     ForEach(controller.worktrees, id: \.path) { worktree in
                         VStack(alignment: .leading) {
                             HStack(spacing: 6) {

@@ -15,15 +15,6 @@ struct WorktreeChangeReviewSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                if coordinator.isLoading { ProgressView().controlSize(.small).accessibilityLabel("Refreshing change review") }
-                Button { coordinator.requestRefresh(explicit: true) } label: { Image(systemName: "arrow.clockwise") }
-                    .accessibilityLabel("Refresh Changes and History")
-                    .accessibilityIdentifier("refresh-change-review")
-                    .disabled(coordinator.selectedWorktree == nil)
-            }
-            .padding(10)
             if let error = coordinator.errorMessage {
                 Text("\(coordinator.isStale ? "Stale Git data — " : "Git review unavailable — ")\(error)")
                     .font(.caption).foregroundStyle(.red).padding(8)
