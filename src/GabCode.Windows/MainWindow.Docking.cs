@@ -113,6 +113,9 @@ public partial class MainWindow
     private readonly WorkspacePanelLayoutStore dockStore;
     private bool ownerClosing;
     private readonly Dictionary<string, Window> floatingPanels = new();
+    private readonly record struct DockSideAllocation(double Available, double Left, double Right);
+    private DockSideAllocation dockSideAllocation;
+    private DockSideAllocation? manualSideAllocation;
     private System.Windows.Controls.Panel? DockHost(PanelEdge edge) => FindName(edge switch { PanelEdge.Left => "DockLeft", PanelEdge.Right => "DockRight", _ => "DockBottom" }) as System.Windows.Controls.Panel;
 
     private void EnsureDockHosts()
@@ -120,8 +123,8 @@ public partial class MainWindow
         if (DockHost(PanelEdge.Left) is not null) return;
         TerminalWorkspace.Children.Remove(WorktreeSidebar);
         TerminalWorkspace.Children.Remove(ReviewPanelBorder);
-        var left = new System.Windows.Controls.Primitives.UniformGrid { Name = "DockLeft", Columns = 1 };
-        var right = new System.Windows.Controls.Primitives.UniformGrid { Name = "DockRight", Columns = 1 };
+        var left = new UniformGrid { Name = "DockLeft", Columns = 1, ClipToBounds = true };
+        var right = new UniformGrid { Name = "DockRight", Columns = 1, ClipToBounds = true };
         var bottom = new System.Windows.Controls.Primitives.UniformGrid { Name = "DockBottom", Rows = 1, VerticalAlignment = VerticalAlignment.Bottom, Height = 230, Visibility = Visibility.Collapsed };
         RegisterName(left.Name, left); RegisterName(right.Name, right); RegisterName(bottom.Name, bottom);
         TerminalWorkspace.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -133,6 +136,10 @@ public partial class MainWindow
         right.Children.Add(ReviewPanelBorder);
         CreateDockTabs();
         TerminalWorkspace.SizeChanged += (_, _) => UpdateDockHostVisibility();
+        // Fixed pixel columns can make the grid render wider than its window during a
+        // resize; listen to the owner even when the grid's desired size hasn't changed.
+        SizeChanged += (_, e) => { if (e.WidthChanged) UpdateDockHostVisibility(); };
+        DpiChanged += (_, _) => UpdateDockHostVisibility();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DockDisplaySettingsChanged;
         UpdateDockPresentation();
     }
@@ -164,10 +171,14 @@ public partial class MainWindow
         }
         else
         {
-            var depth = DockHost(panel.Edge) is { } host
-                ? panel.Edge == PanelEdge.Bottom ? host.ActualHeight : host.ActualWidth
-                : panel.Size;
-            ResizeDockEdge(panel.Edge, (depth > 0 ? depth : panel.Size) + delta, id);
+            var depth = panel.Edge switch
+            {
+                PanelEdge.Bottom => DockHost(PanelEdge.Bottom)!.ActualHeight is > 0 and var height ? height : panel.Size,
+                _ when DockView(id).Visibility != Visibility.Visible => panel.Size,
+                PanelEdge.Left => dockSideAllocation.Left,
+                _ => dockSideAllocation.Right,
+            };
+            ResizeDockEdge(panel.Edge, depth + delta, id);
             UpdateDockHostVisibility();
         }
     }
@@ -193,7 +204,19 @@ public partial class MainWindow
 
     private void ResizeDockEdge(PanelEdge edge, double depth, string? target = null)
     {
-        depth = Math.Clamp(depth, edge == PanelEdge.Bottom ? 130 : 190, 430);
+        if (edge == PanelEdge.Bottom) depth = Math.Clamp(depth, 130, 430);
+        else if (DockHost(edge)!.Children.OfType<UIElement>().Any(view => view.Visibility == Visibility.Visible))
+        {
+            var (available, left, right) = dockSideAllocation;
+            var isLeft = edge == PanelEdge.Left;
+            depth = Math.Clamp(depth, 0, Math.Max(0, available - (isLeft ? right : left)));
+            if (Math.Abs(depth - (isLeft ? left : right)) < 0.001) return;
+            // Apply the user's change against the currently displayed space. Keep the
+            // opposite edge's remembered width even if the window is squeezing it.
+            manualSideAllocation = isLeft ? new(available, depth, right) : new(available, left, depth);
+        }
+        else depth = Math.Max(0, depth);
+
         foreach (var id in PanelIds)
         {
             var state = DockState(id);
@@ -222,19 +245,47 @@ public partial class MainWindow
 
         var leftRail = Rail(PanelEdge.Left);
         var rightRail = Rail(PanelEdge.Right);
-        var width = TerminalWorkspace.ActualWidth > 0 ? TerminalWorkspace.ActualWidth : MinWidth;
-        var available = Math.Max(490, width - 510) - leftRail - rightRail;
         var leftVisible = HasVisible(PanelEdge.Left);
         var rightVisible = HasVisible(PanelEdge.Right);
-        var left = leftVisible ? Desired(PanelEdge.Left, 190, Math.Clamp(available - (rightVisible ? 190 : 0), 190, 350)) : 0;
-        var right = rightVisible ? Desired(PanelEdge.Right, 190, Math.Clamp(available - left, 190, 430)) : 0;
-        TerminalWorkspace.ColumnDefinitions[0].MinWidth = (leftVisible ? 190 : 0) + leftRail;
-        TerminalWorkspace.ColumnDefinitions[0].Width = new GridLength(left + leftRail);
-        TerminalWorkspace.ColumnDefinitions[1].Width = new GridLength(leftVisible ? 5 : 0);
+        var leftSplitter = leftVisible ? LeftDockSplitter.Width : 0;
+        var rightSplitter = rightVisible ? RightDockSplitter.Width : 0;
+        var columns = TerminalWorkspace.ColumnDefinitions;
+        var width = PanelWindowGeometry.ClientWidth(this) ?? (ActualWidth > 0 ? ActualWidth : MinWidth);
+        var available = Math.Max(0, width - columns[2].MinWidth - leftRail - rightRail - leftSplitter - rightSplitter);
+        var left = Desired(PanelEdge.Left, 0, double.MaxValue);
+        var right = Desired(PanelEdge.Right, 0, double.MaxValue);
+
+        if (manualSideAllocation is { } manual && manual.Available == available)
+        {
+            left = manual.Left;
+            right = manual.Right;
+        }
+        else
+        {
+            manualSideAllocation = null;
+            // Fit the viewport without changing the remembered widths. Normalize first
+            // so even two very large finite preferences cannot overflow the allocation.
+            if (left > available - right)
+            {
+                var largest = Math.Max(left, right);
+                var leftShare = left / largest;
+                var rightShare = right / largest;
+                left = available * (leftShare / (leftShare + rightShare));
+                right = available - left;
+            }
+        }
+        dockSideAllocation = new(available, left, right);
+        // At zero width only the splitter (and any separate auto-hide rail) stays
+        // interactive; don't let keyboard focus disappear into clipped controls.
+        DockHost(PanelEdge.Left)!.Visibility = left > 0 ? Visibility.Visible : Visibility.Hidden;
+        DockHost(PanelEdge.Right)!.Visibility = right > 0 ? Visibility.Visible : Visibility.Hidden;
+        columns[0].MinWidth = leftRail;
+        columns[0].Width = new GridLength(left + leftRail);
+        columns[1].Width = new GridLength(leftSplitter);
         LeftDockSplitter.Visibility = leftVisible ? Visibility.Visible : Visibility.Collapsed;
-        TerminalWorkspace.ColumnDefinitions[4].MinWidth = (rightVisible ? 190 : 0) + rightRail;
-        TerminalWorkspace.ColumnDefinitions[4].Width = new GridLength(right + rightRail);
-        TerminalWorkspace.ColumnDefinitions[3].Width = new GridLength(rightVisible ? 5 : 0);
+        columns[4].MinWidth = rightRail;
+        columns[4].Width = new GridLength(right + rightRail);
+        columns[3].Width = new GridLength(rightSplitter);
         RightDockSplitter.Visibility = rightVisible ? Visibility.Visible : Visibility.Collapsed;
     }
 

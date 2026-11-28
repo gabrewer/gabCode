@@ -32,6 +32,13 @@ internal static class PanelWindowGeometry
         return areas;
     }
 
+    internal static double? ClientWidth(Window window)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        if (handle == 0 || !GetClientRect(handle, out var rect) || rect.Right <= rect.Left) return null;
+        return (rect.Right - rect.Left) / System.Windows.Media.VisualTreeHelper.GetDpi(window).DpiScaleX;
+    }
+
     internal static void Set(Window window, PanelLayout state)
     {
         var handle = new WindowInteropHelper(window).Handle;
@@ -66,4 +73,8 @@ internal static class PanelWindowGeometry
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetWindowRect(nint window, out NativeRect rect);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetClientRect(nint window, out NativeRect rect);
 }

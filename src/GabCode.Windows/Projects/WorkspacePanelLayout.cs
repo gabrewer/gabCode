@@ -18,7 +18,7 @@ internal sealed class PanelLayout
     public double Top { get; set; }
     public double Width { get; set; } = 300;
     public double Height { get; set; } = 500;
-    internal bool IsValid() => Enum.IsDefined(Edge) && Enum.IsDefined(LastDock) && double.IsFinite(Size) && Size >= 100 && Size <= 5000 && double.IsFinite(Left) && double.IsFinite(Top) && Math.Abs(Left) <= 100000 && Math.Abs(Top) <= 100000 && double.IsFinite(Width) && double.IsFinite(Height) && Width >= 100 && Height >= 100 && Width <= 10000 && Height <= 10000;
+    internal bool IsValid() => Enum.IsDefined(Edge) && Enum.IsDefined(LastDock) && double.IsFinite(Size) && Size >= 0 && double.IsFinite(Left) && double.IsFinite(Top) && Math.Abs(Left) <= 100000 && Math.Abs(Top) <= 100000 && double.IsFinite(Width) && double.IsFinite(Height) && Width >= 100 && Height >= 100 && Width <= 10000 && Height <= 10000;
 }
 
 internal sealed class WorkspacePanelLayout

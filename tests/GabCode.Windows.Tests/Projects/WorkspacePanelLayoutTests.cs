@@ -318,6 +318,28 @@ public sealed class WorkspacePanelLayoutTests
     }
 
     [Fact]
+    public void Preferences_round_trip_zero_and_large_docked_widths()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var store = new WorkspacePanelLayoutStore(root);
+            var path = Path.Combine(root, "layout.gabcode-workspace");
+            var layout = WorkspacePanelLayout.Default();
+            layout.Navigation.Size = 0;
+            layout.Review.Size = 6000;
+            store.Write(path, layout);
+            var restored = store.Read(path);
+            Assert.Equal(0, restored.Navigation.Size);
+            Assert.Equal(6000, restored.Review.Size);
+            restored.Review.Size = -1;
+            Assert.Throws<ArgumentException>(() => store.Write(path, restored));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public void Invalid_size_is_rejected_and_defaults_remain_available()
     {
         var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

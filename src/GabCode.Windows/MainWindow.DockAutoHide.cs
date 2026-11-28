@@ -141,6 +141,7 @@ public partial class MainWindow
 
     private void UpdateDockPresentation()
     {
+        manualSideAllocation = null;
         foreach (var id in PanelIds)
         {
             var view = DockView(id);
