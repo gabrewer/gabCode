@@ -74,6 +74,56 @@ public sealed class WorktreeSidebarSelectionTests
     }
 
     [Fact]
+    public async Task Stash_menu_belongs_to_selected_branch_header_not_worktree_navigation()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "gabCode branch menu", Guid.NewGuid().ToString("N"));
+        var repository = Path.Combine(root, "folder-different-from-branch");
+        var feature = Path.Combine(root, "another-folder");
+        Directory.CreateDirectory(repository);
+        try
+        {
+            RunGit(repository, "init", "-b", "trunk");
+            RunGit(repository, "config", "user.email", "tests@gabcode.local");
+            RunGit(repository, "config", "user.name", "gabCode Tests");
+            File.WriteAllText(Path.Combine(repository, "README.md"), "fixture");
+            RunGit(repository, "add", "README.md"); RunGit(repository, "commit", "-m", "fixture");
+            RunGit(repository, "worktree", "add", "-b", "feature/menu", feature);
+            await RunOnStaAsync(async () =>
+            {
+                var window = new MainWindow(new ProjectContext("Demo", repository), CreateCmdResolver(), new CloseTerminalsConfirmation());
+                window.Show();
+                try
+                {
+                    var list = Assert.IsType<ListBox>(window.FindName("WorktreeList"));
+                    await WaitUntilAsync(() => WorktreeItems(list).Count == 2);
+                    var sidebar = Assert.IsType<WorktreeReviewSidebar>(((ContentControl)window.FindName("ReviewSidebarRegion")).Content);
+                    var field = typeof(WorktreeReviewSidebar).GetField("branchButton", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Assert.NotNull(field);
+                    var branch = Assert.IsType<Button>(field.GetValue(sidebar));
+                    await WaitUntilAsync(() => (branch.Content as TextBlock)?.Text == "trunk");
+                    var menu = Assert.IsType<ContextMenu>(branch.ContextMenu);
+                    var items = menu.Items.OfType<MenuItem>().ToArray();
+                    Assert.Equal(new[] { "Stash All Changes…", "Pop Latest…", "Pop Stash…" }, items.Select(item => item.Header.ToString()));
+                    Assert.DoesNotContain(WorktreeItems(list).SelectMany(item => item.ContextMenu!.Items.OfType<MenuItem>()), item => item.Header.ToString()!.Contains("Stash"));
+                    Assert.Equal("Branch trunk", AutomationProperties.GetName(branch));
+                    Assert.True(items[0].IsEnabled);
+                    Assert.False(items[1].IsEnabled);
+                    Assert.False(items[2].IsEnabled);
+                    list.SelectedItem = FindItem(list, feature);
+                    await WaitUntilAsync(() => (branch.Content as TextBlock)?.Text == "feature/menu");
+                    Assert.Equal(feature, branch.Tag);
+                }
+                finally { window.Close(); }
+            });
+        }
+        finally
+        {
+            try { if (Directory.Exists(feature)) RunGit(repository, "worktree", "remove", "--force", feature); } catch { }
+            try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
     public async Task Selected_worktree_pair_becomes_orphaned_after_two_missing_reconciliations()
     {
         var root = Path.Combine(Path.GetTempPath(), "gabCode orphan ownership Ω", Guid.NewGuid().ToString("N"));

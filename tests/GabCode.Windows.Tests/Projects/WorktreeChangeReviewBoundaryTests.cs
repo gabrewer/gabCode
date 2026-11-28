@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Text.Json;
 using GabCode.Windows.Projects;
 
@@ -284,7 +285,7 @@ public sealed class WorktreeChangeReviewBoundaryTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Adapter_deadline_stops_descendant_after_root_exit_and_releases_capacity(bool discovery)
+    public async Task Adapter_deadline_stops_descendant_after_root_exit_and_review_remains_available(bool discovery)
     {
         using var repo = new Repo(); await repo.Initialize();
         // Both children are bounded sleepers. Never run gabCode or a user repository.
@@ -304,8 +305,8 @@ public sealed class WorktreeChangeReviewBoundaryTests
         Assert.InRange(clock.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(6));
         var pid = int.Parse(await File.ReadAllTextAsync(Path.Combine(repo.Path, "child.pid")));
         Assert.False(IsProcessRunning(pid), "Adapter returned without stopping its descendant.");
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-        using var capacity = await WorktreeChangeReviewService.AcquireMachineSlotAsync(deadline.Token);
+        var resumed = await new WorktreeChangeReviewService().GetSnapshotAsync(repo.Path, "trunk");
+        Assert.False(resumed.IsStale, resumed.Error);
     }
 
     private static bool IsProcessRunning(int pid)
@@ -332,43 +333,23 @@ public sealed class WorktreeChangeReviewBoundaryTests
     }
 
     [Fact]
-    public async Task A_separate_process_holding_the_review_slot_blocks_new_Git_reads_until_it_exits()
+    public async Task Discovery_review_and_actions_ignore_the_retired_lock_while_held_exclusively()
     {
-        var repo = new Repo(); await repo.Initialize();
-        var path = (string)typeof(WorktreeChangeReviewService).GetField("MachineSlotPath", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!.GetValue(null)!;
-        var marker = Path.Combine(repo.Path, "held.marker");
-        var script = Path.Combine(repo.Path, "hold-slot.ps1");
-        await File.WriteAllTextAsync(script, "param($slot,$marker)\n$handle=[IO.File]::Open($slot,'OpenOrCreate','ReadWrite','None')\ntry { [IO.File]::WriteAllText($marker,'held'); Start-Sleep -Seconds 2 } finally { $handle.Dispose() }\n");
-        var info = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true };
-        foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-File", script, path, marker }) info.ArgumentList.Add(arg);
-        using var holder = Process.Start(info)!;
-        try
+        using var repo = new Repo(); await repo.Initialize();
+        var path = Path.Combine(Path.GetTempPath(), "gabCode.windows.git-review-slot.lock");
+        FileStream? held = null;
+        try { held = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException ex) when (ex.HResult == unchecked((int)0x80070020))
+        { /* An older app instance already holds an incompatible handle. */ }
+        using (held)
         {
-            var until = DateTime.UtcNow + TimeSpan.FromSeconds(3);
-            while (!File.Exists(marker) && DateTime.UtcNow < until && !holder.HasExited) await Task.Delay(20);
-            Assert.True(File.Exists(marker), "Separate lock-holder process did not acquire the slot.");
-            var result = await new WorktreeChangeReviewService("git", TimeSpan.FromMilliseconds(150)).GetSnapshotAsync(repo.Path, "trunk");
-            Assert.Equal(ReviewStopReason.Limit, result.StopReason);
-            await holder.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(4));
-            var resumed = await new WorktreeChangeReviewService().GetSnapshotAsync(repo.Path, "trunk");
-            Assert.False(resumed.IsStale, resumed.Error);
+            var entries = await new GitWorktreeDiscovery().DiscoverEntriesAsync(repo.Path);
+            Assert.Single(entries);
+            var snapshot = await new WorktreeChangeReviewService().GetSnapshotAsync(repo.Path, "trunk");
+            Assert.False(snapshot.IsStale, snapshot.Error);
+            var action = await new GitSidebarMutationCommand().TextAsync(repo.Path, CancellationToken.None, "rev-parse", "--show-toplevel");
+            Assert.Equal(WorktreePath.Normalize(repo.Path), WorktreePath.Normalize(action.Trim()));
         }
-        finally
-        {
-            if (!holder.HasExited) { holder.Kill(entireProcessTree: true); await holder.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2)); }
-            try { repo.Dispose(); } catch (IOException) { }
-        }
-    }
-
-    [Fact]
-    public async Task Cancelled_machine_slot_wait_reports_cancellation_not_a_sharing_violation()
-    {
-        using var held = await WorktreeChangeReviewService.AcquireMachineSlotAsync(CancellationToken.None);
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
-        {
-            using var unexpected = await WorktreeChangeReviewService.AcquireMachineSlotAsync(cancellation.Token);
-        });
     }
 
     [Fact]
@@ -387,25 +368,32 @@ public sealed class WorktreeChangeReviewBoundaryTests
     }
 
     [Fact]
-    public async Task Timed_out_admission_is_classified_as_a_safety_stop()
+    public async Task Discovery_does_not_wait_for_the_in_process_review_admission_slot()
     {
-        var repo = new Repo(); await repo.Initialize();
+        using var repo = new Repo(); await repo.Initialize();
+        var semaphore = (SemaphoreSlim)typeof(WorktreeChangeReviewService).GetField("GitSlots", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        await semaphore.WaitAsync();
         try
         {
-            var fake = Path.Combine(repo.Path, "busy.cmd");
-            var marker = Path.Combine(repo.Path, "active.marker");
-            await File.WriteAllTextAsync(fake, "@echo off\r\necho active > active.marker\r\nping -n 4 127.0.0.1 > nul\r\n");
-            var first = new WorktreeChangeReviewService(fake).GetDiffAsync(repo.Path,
-                new ReviewFile("base.txt", null, ReviewGroup.Staged, ReviewStatus.Modified));
-            var until = DateTime.UtcNow + TimeSpan.FromSeconds(2);
-            while (!File.Exists(marker) && DateTime.UtcNow < until) await Task.Delay(10);
-            Assert.True(File.Exists(marker));
-            var second = await new WorktreeChangeReviewService(fake, TimeSpan.FromMilliseconds(100))
-                .GetSnapshotAsync(repo.Path, "main");
-            Assert.Equal(ReviewStopReason.Limit, second.StopReason);
-            await first;
+            var entries = await new GitWorktreeDiscovery().DiscoverEntriesAsync(repo.Path);
+            Assert.Single(entries);
         }
-        finally { try { repo.Dispose(); } catch (IOException) { } }
+        finally { semaphore.Release(); }
+    }
+
+    [Fact]
+    public async Task In_process_review_admission_is_classified_as_a_safety_stop()
+    {
+        using var repo = new Repo(); await repo.Initialize();
+        var service = new WorktreeChangeReviewService("git", timeout: TimeSpan.FromMilliseconds(150));
+        var semaphore = (SemaphoreSlim)typeof(WorktreeChangeReviewService).GetField("GitSlots", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        await semaphore.WaitAsync();
+        try
+        {
+            var result = await service.GetSnapshotAsync(repo.Path, "trunk");
+            Assert.Equal(ReviewStopReason.Limit, result.StopReason);
+        }
+        finally { semaphore.Release(); }
     }
 
     [Fact]

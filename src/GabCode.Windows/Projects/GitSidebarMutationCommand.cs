@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -61,10 +60,9 @@ internal sealed class GitSidebarMutationCommand(string executable = "git")
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         var operationToken = deadline.Token;
-        FileStream? slot = null;
         try
         {
-            slot = await WorktreeChangeReviewService.AcquireMachineSlotAsync(operationToken).ConfigureAwait(false);
+            operationToken.ThrowIfCancellationRequested();
             using var owned = OwnedGitProcess.Start(info);
             var output = ReadAsync(owned.StandardOutput.BaseStream, 32 * 1024 * 1024, operationToken);
             var error = ReadAsync(owned.StandardError.BaseStream, 64 * 1024, operationToken);
@@ -90,26 +88,16 @@ internal sealed class GitSidebarMutationCommand(string executable = "git")
             finally
             {
                 deadline.Cancel();
-                try
-                {
-                    owned.Stop();
-                    await owned.WaitForEmptyAsync().ConfigureAwait(false);
-                    try { await Task.WhenAll(output, error, exit).WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
-                    catch (Exception e) when (e is not TimeoutException) { /* The original failure remains authoritative. */ }
-                }
-                catch (Exception e) when (e is TimeoutException or Win32Exception)
-                {
-                    WorktreeChangeReviewService.QuarantineMachineSlot(slot);
-                    slot = null;
-                    throw;
-                }
+                owned.Stop();
+                await owned.WaitForEmptyAsync().ConfigureAwait(false);
+                try { await Task.WhenAll(output, error, exit).WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
+                catch (Exception e) when (e is not TimeoutException) { /* The original failure remains authoritative. */ }
             }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
             throw new TimeoutException("Git action timed out. Check the refreshed state before trying again.");
         }
-        finally { slot?.Dispose(); }
     }
 
     private static async Task<byte[]> ReadAsync(Stream input, int limit, CancellationToken token)

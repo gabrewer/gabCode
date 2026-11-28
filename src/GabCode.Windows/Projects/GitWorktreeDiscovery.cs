@@ -78,17 +78,10 @@ internal sealed class GitWorktreeDiscovery
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
         // Directory.EnumerateDirectories and filesystem metadata calls must never run on WPF's dispatcher.
-        return Task.Run(async () =>
-        {
-            using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            budget.CancelAfter(TimeSpan.FromSeconds(3));
-            try { return await DiscoverEntriesCoreAsync(projectRoot, progress, budget.Token).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && budget.IsCancellationRequested)
-            { throw new TimeoutException("Git discovery exceeded its three-second opening budget."); }
-        }, cancellationToken);
+        return Task.Run(() => DiscoverEntriesCoreAsync(projectRoot, progress, cancellationToken), cancellationToken);
     }
 
-    // User-confirmed removal and its reconciliation do not inherit the short opening budget.
+    // Removal reconciliation follows the same cancellable discovery path.
     private Task<IReadOnlyList<GitWorktreeEntry>> DiscoverForRemovalAsync(string projectRoot, CancellationToken cancellationToken) =>
         Task.Run(() => DiscoverEntriesCoreAsync(projectRoot, null, cancellationToken), cancellationToken);
 
@@ -490,16 +483,8 @@ internal sealed class GitWorktreeDiscovery
             CreateNoWindow = true,
         };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
-        FileStream? machineSlot = null;
-        var cleanupVerified = true;
         try
         {
-            if (strictOutput)
-            {
-                try { machineSlot = await WorktreeChangeReviewService.AcquireMachineSlotAsync(cancellation.Token).ConfigureAwait(false); }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCancellation.IsCancellationRequested)
-                { throw new TimeoutException("Git discovery admission timed out."); }
-            }
             cancellation.Token.ThrowIfCancellationRequested();
             using var owned = OwnedGitProcess.Start(info);
             var process = owned.Process;
@@ -522,25 +507,18 @@ internal sealed class GitWorktreeDiscovery
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && timeoutCancellation.IsCancellationRequested)
             {
-                try { await StopAndDrainAsync(owned, outputTask, errorTask).ConfigureAwait(false); }
-                catch (Exception error) when (error is TimeoutException or Win32Exception) { cleanupVerified = false; throw; }
+                await StopAndDrainAsync(owned, outputTask, errorTask).ConfigureAwait(false);
                 throw new TimeoutException("Git operation timed out.");
             }
             catch
             {
-                try { await StopAndDrainAsync(owned, outputTask, errorTask).ConfigureAwait(false); }
-                catch (Exception error) when (error is TimeoutException or Win32Exception) { cleanupVerified = false; throw; }
+                await StopAndDrainAsync(owned, outputTask, errorTask).ConfigureAwait(false);
                 throw;
             }
         }
         catch (Win32Exception error)
         {
             throw new InvalidOperationException("Git process start or cleanup failed: " + error.Message, error);
-        }
-        finally
-        {
-            if (cleanupVerified) machineSlot?.Dispose();
-            else if (machineSlot is not null) WorktreeChangeReviewService.QuarantineMachineSlot(machineSlot);
         }
     }
 

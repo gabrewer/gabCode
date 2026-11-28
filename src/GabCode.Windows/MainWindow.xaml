@@ -103,7 +103,7 @@
             <Border x:Name="WorktreeSidebar" Background="#1D1E24" BorderBrush="#383A42" BorderThickness="0,0,1,0" Padding="12" AutomationProperties.Name="Worktrees sidebar">
                 <DockPanel><StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,12"><TextBlock Text="Worktrees" FontSize="16" FontWeight="SemiBold" Foreground="#F4F4F5" VerticalAlignment="Center" /><Button x:Name="RefreshWorktreesButton" Margin="12,0,0,0" Padding="8,4" Background="#30323B" Foreground="#E5E7EB" BorderBrush="#454854" Content="↻" ToolTip="Refresh worktrees" Click="RefreshWorktrees_Click" AutomationProperties.Name="Refresh worktrees" /><Button x:Name="CancelRefreshButton" Background="#30323B" Foreground="White" Margin="8,0,0,0" Content="Cancel" Click="CancelRefresh_Click" Visibility="Collapsed" AutomationProperties.Name="Cancel worktree refresh" /></StackPanel><StackPanel DockPanel.Dock="Top"><TextBlock x:Name="RefreshStatusText" Margin="0,0,0,4" Foreground="White" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" /><WrapPanel><Button x:Name="RetryCleanupButton" Content="Retry cleanup" Margin="0,0,8,4" Visibility="Collapsed" Click="RetryRetainedWorktreeCleanup_Click" AutomationProperties.Name="Retry cleanup" /><Button x:Name="OpenRetainedFolderButton" Content="Open folder" Margin="0,0,0,4" Visibility="Collapsed" Click="OpenRetainedFolder_Click" AutomationProperties.Name="Open retained worktree folder" /></WrapPanel></StackPanel><ListBox x:Name="WorktreeList" Background="#1D1E24" Foreground="#E5E7EB" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" SelectionChanged="WorktreeList_SelectionChanged" PreviewMouseRightButtonDown="WorktreeList_PreviewMouseRightButtonDown" PreviewKeyDown="WorktreeList_PreviewKeyDown" ContextMenuOpening="WorktreeList_ContextMenuOpening" AutomationProperties.Name="Worktrees and orphaned terminals">
                     <ListBox.Resources>
-                        <ContextMenu x:Key="WorktreeContextMenu" x:Shared="False" Opened="StashMenu_Opened" Closed="StashMenu_Closed" AutomationProperties.Name="Worktree actions">
+                        <ContextMenu x:Key="WorktreeContextMenu" x:Shared="False" AutomationProperties.Name="Worktree actions">
                             <MenuItem Header="Close Workspace" Click="CloseWorkspace_Click" AutomationProperties.Name="Close selected workspace terminals" />
                             <MenuItem Header="Open in VS Code" Click="OpenWorktreeInCode_Click" AutomationProperties.Name="Open worktree in VS Code" />
                             <MenuItem Header="Reveal in Explorer" Click="RevealWorktree_Click" AutomationProperties.Name="Reveal worktree in Explorer" />
@@ -118,10 +118,6 @@
                             <MenuItem Header="Add GitHub issue…" Click="AssignIssue_Click" AutomationProperties.Name="Add worktree GitHub issue" />
                             <MenuItem Header="Open issue" Click="OpenIssue_Click" AutomationProperties.Name="Open worktree GitHub issue" />
                             <MenuItem Header="Remove issue" Click="RemoveIssue_Click" AutomationProperties.Name="Remove worktree GitHub issue" />
-                            <Separator />
-                            <MenuItem Header="Stash All Changes…" Click="StashAllChanges_Click" AutomationProperties.Name="Stash All Changes" />
-                            <MenuItem Header="Pop Latest…" Tag="PopLatest" IsEnabled="False" Click="PopLatestStash_Click" AutomationProperties.Name="Pop Latest Stash" />
-                            <MenuItem Header="Pop Stash…" Tag="PopStash" IsEnabled="False" Click="PopSelectedStash_Click" AutomationProperties.Name="Pop Stash" />
                             <Separator />
                             <MenuItem Header="Delete worktree" Click="DeleteWorktree_Click" AutomationProperties.Name="Delete worktree" />
                         </ContextMenu>

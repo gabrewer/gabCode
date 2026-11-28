@@ -155,28 +155,42 @@ public sealed class GitWorktreeDiscoveryTests
     }
 
     [Fact]
-    public async Task Opening_discovery_stops_at_three_seconds_even_when_a_git_probe_allows_longer()
+    public async Task Opening_discovery_can_complete_after_three_seconds()
     {
-        var root = Path.Combine(Path.GetTempPath(), "gabCode three second discovery", Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), "gabCode slow discovery", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
             await Git(root, ["init", "--initial-branch", "trunk"]);
             var fakeGit = Path.Combine(root, "slow-discovery.cmd");
-            await File.WriteAllTextAsync(fakeGit, "@echo off\r\nping -n 9 127.0.0.1 > nul\r\n");
+            await File.WriteAllTextAsync(fakeGit, "@echo off\r\nping -n 5 127.0.0.1 > nul\r\ngit %*\r\n");
             var elapsed = Stopwatch.StartNew();
-
-            var error = await Assert.ThrowsAsync<TimeoutException>(() =>
-                new GitWorktreeDiscovery(fakeGit, TimeSpan.FromSeconds(10)).DiscoverEntriesAsync(root));
-
-            Assert.Contains("three-second opening budget", error.Message);
-            Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(6), $"Discovery took {elapsed.Elapsed}.");
+            var entries = await new GitWorktreeDiscovery(fakeGit, TimeSpan.FromSeconds(12)).DiscoverEntriesAsync(root);
+            Assert.True(elapsed.Elapsed >= TimeSpan.FromSeconds(3));
+            Assert.Equal(Path.GetFullPath(root), Assert.Single(entries).Path);
         }
         finally { try { Directory.Delete(root, recursive: true); } catch { } }
     }
 
     [Fact]
-    public async Task Times_out_and_stops_a_hung_git_process()
+    public async Task User_can_cancel_a_slow_opening_discovery()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "gabCode cancel slow discovery", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await Git(root, ["init", "--initial-branch", "trunk"]);
+            var fakeGit = Path.Combine(root, "slow-discovery.cmd");
+            await File.WriteAllTextAsync(fakeGit, "@echo off\r\nping -n 9 127.0.0.1 > nul\r\ngit %*\r\n");
+            using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                new GitWorktreeDiscovery(fakeGit, TimeSpan.FromSeconds(12)).DiscoverEntriesAsync(root, cancellationToken: cancellation.Token));
+        }
+        finally { try { Directory.Delete(root, recursive: true); } catch { } }
+    }
+
+    [Fact]
+    public async Task Git_command_timeout_stops_a_hung_git_process()
     {
         var root = Path.Combine(Path.GetTempPath(), "gabCode hung discovery", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);

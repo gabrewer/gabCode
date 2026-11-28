@@ -5,7 +5,7 @@ using GabCode.Windows.Projects;
 
 namespace GabCode.Windows.Tests.Projects;
 
-// Existing discovery and owned-process suites use deliberately short machine-slot budgets.
+// Keep Git sidebar integration cases in a dedicated collection for predictable fixture runtime.
 // These multi-command cases must not contend with those deadline assertions.
 [CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class GitSidebarIntegrationCollection

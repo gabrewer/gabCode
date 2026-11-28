@@ -181,6 +181,7 @@ public partial class MainWindow : Window
         if (reviewSidebar is null)
         {
             reviewSidebar = new WorktreeReviewSidebar(reviewService);
+            reviewSidebar.ConfigureBranchMenu(CreateBranchStashMenu());
             reviewSidebar.DiffRequested += (file, focus) => _ = OpenReviewDiffAsync(file, focus);
             reviewSidebar.SelectionRetained += file => _ = RefreshReviewDiffAsync(file);
             reviewSidebar.DocumentStale += reason =>
@@ -200,6 +201,14 @@ public partial class MainWindow : Window
         }
         ReviewSidebarRegion.IsEnabled = true;
         reviewSidebar.Select(project.ProjectFolder, project.MainBranch);
+        UpdateReviewBranch();
+    }
+
+    private void UpdateReviewBranch()
+    {
+        if (project is null || reviewSidebar is null) return;
+        var entry = worktreeState?.Entries.FirstOrDefault(e => WorktreePath.Comparer.Equals(e.Path, project.ProjectFolder) && e.Availability == WorktreeAvailability.Available);
+        reviewSidebar.SetCurrentBranch(project.ProjectFolder, entry?.Branch);
     }
 
     private void CreateTerminalWorkspace()
@@ -245,6 +254,12 @@ public partial class MainWindow : Window
         }
         workspaceOpenCancellation = new CancellationTokenSource();
         RefreshStatusText.Text = "Opening workspace…";
+        if (project is null) EmptyProjectMessage.Text = "Opening workspace…";
+        var openingNotice = StartSlowDiscoveryNotice(() =>
+        {
+            if (project is null) EmptyProjectMessage.Text = "Opening the workspace is taking longer than expected. You can cancel.";
+            else RefreshStatusText.Text = "Opening the workspace is taking longer than expected. You can cancel.";
+        });
         CancelDiscoveryButton.Visibility = Visibility.Visible;
         if (project is not null)
         {
@@ -255,6 +270,7 @@ public partial class MainWindow : Window
         try
         {
             var nextProject = await projectLoader.LoadAsync(workspacePath, workspaceOpenCancellation.Token);
+            openingNotice.Stop();
             if (ProjectWindowRouting.ShouldLaunchNewWindow(project is not null))
             {
                 instanceLauncher.Launch(Path.GetFullPath(workspacePath));
@@ -271,6 +287,7 @@ public partial class MainWindow : Window
         catch (OperationCanceledException)
         {
             RefreshStatusText.Text = "Workspace opening was cancelled.";
+            if (project is null) EmptyProjectMessage.Text = RefreshStatusText.Text;
             return false;
         }
         catch (Exception exception)
@@ -295,6 +312,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            openingNotice.Stop();
             workspaceOpenCancellation.Dispose();
             workspaceOpenCancellation = null;
             CancelDiscoveryButton.Visibility = Visibility.Collapsed;
@@ -316,8 +334,20 @@ public partial class MainWindow : Window
         CancelDiscoveryButton.Visibility = Visibility.Visible;
         OpenWorkspaceButton.IsEnabled = false;
         CreateWorkspaceButton.IsEnabled = false;
+        var discoveryRequest = discoveryCancellation;
+        EmptyProjectMessage.Text = "Searching for Git repositories…";
+        var discoveryIsSlow = false;
+        var discoveryNotice = StartSlowDiscoveryNotice(() =>
+        {
+            discoveryIsSlow = true;
+            EmptyProjectMessage.Text = "Git discovery is taking longer than expected. You can cancel.";
+        });
         var discoveryProgress = new Progress<GitDiscoveryProgress>(status =>
-            EmptyProjectMessage.Text = $"{status.Phase}: {status.FoldersScanned} folders scanned; {status.RepositoriesFound} repositories found.");
+        {
+            if (!ReferenceEquals(discoveryCancellation, discoveryRequest) || discoveryRequest.IsCancellationRequested) return;
+            var prefix = discoveryIsSlow ? "Git discovery is taking longer than expected. You can cancel. " : string.Empty;
+            EmptyProjectMessage.Text = $"{prefix}{status.Phase}: {status.FoldersScanned} folders scanned; {status.RepositoriesFound} repositories found.";
+        });
         try
         {
             branches = await worktreeDiscovery.DiscoverAsync(projectRoot, discoveryProgress, discoveryCancellation.Token);
@@ -335,6 +365,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            discoveryNotice.Stop();
             discoveryCancellation.Dispose();
             discoveryCancellation = null;
             CancelDiscoveryButton.Visibility = Visibility.Collapsed;
@@ -363,6 +394,26 @@ public partial class MainWindow : Window
             WorktreeFailureMessage.Text = exception.Message;
             WorktreeFailureSurface.Visibility = Visibility.Visible;
         }
+    }
+
+    internal static DispatcherTimer StartSlowDiscoveryNotice(Action showNotice)
+    {
+        var threshold = TimeSpan.FromSeconds(3);
+        var started = Stopwatch.GetTimestamp();
+        var timer = new DispatcherTimer { Interval = threshold };
+        timer.Tick += (_, _) =>
+        {
+            var remaining = threshold - Stopwatch.GetElapsedTime(started);
+            if (remaining > TimeSpan.Zero)
+            {
+                timer.Interval = remaining;
+                return;
+            }
+            timer.Stop();
+            showNotice();
+        };
+        timer.Start();
+        return timer;
     }
 
     private void CancelDiscoveryButton_Click(object sender, RoutedEventArgs e)
@@ -584,6 +635,7 @@ public partial class MainWindow : Window
             if (!refreshCoordinator.TryReconcile(confirmedGeneration, registered)) return;
         }
         PopulateWorktrees();
+        UpdateReviewBranch();
     }
 
     private void CancelRefresh_Click(object sender, RoutedEventArgs e)
