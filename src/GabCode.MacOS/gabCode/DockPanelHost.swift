@@ -173,7 +173,7 @@ final class DockPanelHost: ObservableObject {
         }
     }
 
-    func resize(_ panel: DockPanelID, by delta: CGFloat) {
+    func resize(_ panel: DockPanelID, by delta: CGFloat, renderedWidth: CGFloat? = nil, maximum: CGFloat? = nil, oppositeWidth: CGFloat? = nil) {
         guard !closing, delta.isFinite else { return }
         if let window = windows[panel] {
             let bounds = window.screen?.visibleFrame ?? owner?.screen?.visibleFrame
@@ -183,7 +183,15 @@ final class DockPanelHost: ObservableObject {
             frame.size.height = max(225, frame.height + delta)
             window.setFrame(WorkspaceWindowLayout.fittedFrame(frame, in: bounds), display: true)
         } else if state(panel).edge == .left || state(panel).edge == .right {
-            resizeSide(state(panel).edge, to: state(panel).size + delta)
+            guard let renderedWidth, let maximum, renderedWidth.isFinite, maximum.isFinite else { return }
+            let edge = state(panel).edge
+            let minimum = DockPanelID.allCases.filter { state($0).edge == edge }.map(\.minimumWidth).max() ?? panel.minimumWidth
+            let target = min(maximum, max(minimum, renderedWidth + delta))
+            guard abs(target - renderedWidth) > 0.01 else { return }
+            if let oppositeWidth, oppositeWidth > 0 {
+                resizeSide(edge == .left ? .right : .left, to: oppositeWidth)
+            }
+            resizeSide(edge, to: target)
         } else {
             withState(panel) { $0.bottomSize = min(490, max(panel.minimumWidth, ($0.bottomSize ?? $0.size) + delta)) }
         }
