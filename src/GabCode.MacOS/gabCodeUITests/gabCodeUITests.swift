@@ -386,8 +386,9 @@ final class gabCodeUITests: XCTestCase {
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "review-commit-"))
         XCTAssertEqual(rows.count, 4)
         let second = rows.element(boundBy: 1)
-        let refresh = app.buttons["refresh-change-review"]
-        XCTAssertLessThanOrEqual(first.frame.maxX, refresh.frame.maxX + 10, "The row must fit the actual sidebar width")
+        let sidebar = app.descendants(matching: .any)["change-review-sidebar"]
+        XCTAssertTrue(sidebar.exists)
+        XCTAssertLessThanOrEqual(first.frame.maxX, sidebar.frame.maxX + 1, "The row must fit the actual sidebar width")
         XCTAssertLessThanOrEqual(first.frame.height, 42, "Collapsed history row should be a compact single line")
         XCTAssertLessThanOrEqual(second.frame.minY - first.frame.minY, 43, "No per-row metadata block or large divider gap")
         XCTAssertTrue(first.label.contains(subjects[3]), "Full subject remains available to accessibility when visually truncated")
@@ -517,6 +518,29 @@ final class gabCodeUITests: XCTestCase {
         XCTAssertEqual(history.value as? String, "Selected diff")
         XCTAssertTrue(app.buttons["close-review-diff"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.descendants(matching: .any)["native-diff-viewer"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testSidebarRefreshControlsShareCompactDockHeaders() throws {
+        let fixture = try makeWorkspaceFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        app.launchArguments.append(fixture.descriptor.path)
+        app.launch()
+        let left = app.menuButtons["navigation-dock-menu"]
+        let right = app.menuButtons["review-dock-menu"]
+        let refreshLeft = app.buttons["refresh-worktrees"]
+        let refreshRight = app.buttons["refresh-change-review"]
+        XCTAssertTrue(left.waitForExistence(timeout: 12))
+        XCTAssertTrue(right.waitForExistence(timeout: 5))
+        XCTAssertTrue(refreshLeft.exists); XCTAssertTrue(refreshRight.exists)
+        XCTAssertEqual(refreshLeft.frame.midY, left.frame.midY, accuracy: 8)
+        XCTAssertEqual(refreshRight.frame.midY, right.frame.midY, accuracy: 8)
+        XCTAssertLessThan(refreshLeft.frame.maxX, left.frame.minX)
+        XCTAssertLessThan(refreshRight.frame.maxX, right.frame.minX)
+        refreshLeft.click()
+        XCTAssertTrue(app.staticTexts["terminal-directory-path"].waitForExistence(timeout: 10))
+        refreshRight.click()
+        XCTAssertTrue(app.buttons["review-group-working"].waitForExistence(timeout: 10))
     }
 
     @MainActor
