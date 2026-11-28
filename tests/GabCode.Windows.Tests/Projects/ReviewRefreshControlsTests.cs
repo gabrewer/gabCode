@@ -105,12 +105,13 @@ public sealed class ReviewRefreshControlsTests
                 Assert.Equal(Visibility.Visible, spinner.Visibility);
                 var name = Assert.IsType<TextBlock>(type.GetField("worktreeNameText",
                     System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(sidebar));
-                Assert.Equal(Path.GetFileName(root), name.Text);
+                Assert.Equal("Branch unavailable", name.Text);
                 Assert.Equal(Visibility.Visible, name.Visibility);
-                var nameRow = Assert.IsType<Grid>(name.Parent);
+                var branchButton = Assert.IsType<Button>(name.Parent);
+                var nameRow = Assert.IsType<Grid>(branchButton.Parent);
                 Assert.Contains(spinner, nameRow.Children.OfType<System.Windows.Shapes.Path>());
-                Assert.Same(nameRow, name.Parent);
-                Assert.Equal(0, Grid.GetColumn(name));
+                Assert.Same(nameRow, branchButton.Parent);
+                Assert.Equal(0, Grid.GetColumn(branchButton));
                 Assert.Equal(1, Grid.GetColumn(spinner));
                 Assert.Equal(HorizontalAlignment.Right, spinner.HorizontalAlignment);
                 Assert.Equal(GridUnitType.Star, nameRow.ColumnDefinitions[0].Width.GridUnitType);
@@ -130,8 +131,8 @@ public sealed class ReviewRefreshControlsTests
                 var status = Assert.Single(LogicalTreeHelper.GetChildren((DependencyObject)sidebar.Content).OfType<TextBlock>(),
                     text => AutomationProperties.GetLiveSetting(text) == AutomationLiveSetting.Polite);
                 Assert.True(string.IsNullOrEmpty(status.Text));
-                Assert.Equal(Path.GetFileName(root), name.Text);
-                Assert.Same(nameRow, name.Parent);
+                Assert.Equal("Branch unavailable", name.Text);
+                Assert.Same(nameRow, branchButton.Parent);
                 Assert.Equal(Visibility.Collapsed, status.Visibility);
                 dock.Measure(new Size(380, 600));
                 dock.Arrange(new Rect(0, 0, 380, 600));
@@ -144,8 +145,8 @@ public sealed class ReviewRefreshControlsTests
                 while (sidebar.IsRefreshing && DateTime.UtcNow < deadline) await Task.Delay(25);
                 Assert.False(sidebar.IsRefreshing);
                 Assert.Equal(Visibility.Hidden, spinner.Visibility);
-                Assert.Equal(Path.GetFileName(root), name.Text);
-                Assert.Same(nameRow, name.Parent);
+                Assert.Equal("Branch unavailable", name.Text);
+                Assert.Same(nameRow, branchButton.Parent);
                 Assert.Equal(Visibility.Visible, Assert.Single(FindButtons((DependencyObject)sidebar.Content), button =>
                     AutomationProperties.GetName(button) == "Retry review refresh").Visibility);
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);

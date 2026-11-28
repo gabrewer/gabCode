@@ -14,6 +14,26 @@ namespace GabCode.Windows.Tests.Projects;
 public sealed class OpenWorkspaceWorkflowTests
 {
     [Fact]
+    public async Task Slow_discovery_notice_does_not_appear_before_three_seconds()
+    {
+        await RunOnStaAsync(async () =>
+        {
+            var clock = Stopwatch.StartNew();
+            var shown = new TaskCompletionSource<TimeSpan>();
+            var timer = MainWindow.StartSlowDiscoveryNotice(() => shown.TrySetResult(clock.Elapsed));
+            try
+            {
+                Assert.False(shown.Task.IsCompleted);
+                await Task.Delay(200);
+                Assert.False(shown.Task.IsCompleted);
+                Assert.True(await shown.Task.WaitAsync(TimeSpan.FromSeconds(8)) >= TimeSpan.FromSeconds(3));
+                Assert.False(timer.IsEnabled);
+            }
+            finally { timer.Stop(); }
+        });
+    }
+
+    [Fact]
     public async Task Opening_a_valid_workspace_in_an_empty_window_activates_the_descriptor_worktree()
     {
         var root = CreateRepository("empty open Ω");

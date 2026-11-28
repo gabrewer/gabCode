@@ -33,11 +33,8 @@ internal sealed class WorktreeChangeReviewService
     private const string EmptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
     private const int MaximumOutputBytes = 2 * 1024 * 1024;
     private const int PageSize = 100;
-    // All updated gabCode instances for this Windows user share an exclusive OS file handle.
-    // File handles close on process death; unlike a named semaphore there is no stranded count.
+    // Bound read-only review work within this process, not across applications or discovery.
     private static readonly SemaphoreSlim GitSlots = new(1, 1);
-    private static readonly List<FileStream> QuarantinedSlots = [];
-    private static readonly string MachineSlotPath = Path.Combine(Path.GetTempPath(), "gabCode.windows.git-review-slot.lock");
     private readonly string executable;
     private readonly object historyCacheGate = new();
     private readonly Dictionary<string, IReadOnlyList<ReviewCommit>> historyCache = new(StringComparer.Ordinal);
@@ -608,12 +605,8 @@ internal sealed class WorktreeChangeReviewService
         catch (OperationCanceledException) when (!token.IsCancellationRequested && timeoutSource.IsCancellationRequested)
         { throw new TimeoutException("Read-only Git query could not acquire capacity before its deadline."); }
         var safeToRelease = true;
-        FileStream? machineSlot = null;
         try
         {
-            try { machineSlot = await AcquireMachineSlotAsync(linked.Token).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested && timeoutSource.IsCancellationRequested)
-            { throw new TimeoutException("Read-only Git query could not acquire cross-process capacity before its deadline."); }
             using var owned = OwnedGitProcess.Start(info);
             var process = owned.Process;
             Task<T>? stdout = null;
@@ -656,35 +649,7 @@ internal sealed class WorktreeChangeReviewService
         }
         finally
         {
-            if (safeToRelease)
-            {
-                machineSlot?.Dispose();
-                GitSlots.Release();
-            }
-            else if (machineSlot is not null)
-            {
-                // Keep the OS-wide slot occupied after uncertain cleanup, including across other instances.
-                QuarantineMachineSlot(machineSlot);
-            }
-        }
-    }
-
-    internal static void QuarantineMachineSlot(FileStream slot)
-    {
-        lock (QuarantinedSlots) QuarantinedSlots.Add(slot);
-    }
-
-    internal static async Task<FileStream> AcquireMachineSlotAsync(CancellationToken token)
-    {
-        while (true)
-        {
-            token.ThrowIfCancellationRequested();
-            try { return new FileStream(MachineSlotPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
-            catch (IOException)
-            {
-                token.ThrowIfCancellationRequested();
-                await Task.Delay(50, token).ConfigureAwait(false);
-            }
+            if (safeToRelease) GitSlots.Release();
         }
     }
 

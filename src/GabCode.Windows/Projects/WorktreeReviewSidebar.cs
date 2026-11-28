@@ -23,6 +23,7 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
     private readonly DockPanel root;
     private readonly TextBlock titleText;
     private readonly TextBlock worktreeNameText;
+    private readonly Button branchButton;
     private readonly System.Windows.Shapes.Path refreshIcon;
     private bool refreshAnimationActive;
     private readonly Button cancelReviewRefresh;
@@ -138,7 +139,10 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
         };
         Grid.SetColumn(refreshIcon, 1);
         worktreeRow.Children.Add(refreshIcon);
-        worktreeRow.Children.Add(worktreeNameText);
+        branchButton = new Button { Content = worktreeNameText, HorizontalContentAlignment = HorizontalAlignment.Left, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0), IsEnabled = false };
+        branchButton.PreviewKeyDown += (_, e) => SidebarContextMenuKeys.Open(branchButton, e);
+        branchButton.Click += (_, _) => SidebarContextMenuKeys.Open(branchButton);
+        worktreeRow.Children.Add(branchButton);
         DockPanel.SetDock(worktreeRow, Dock.Top); root.Children.Add(worktreeRow);
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         DockPanel.SetDock(status, Dock.Top); root.Children.Add(status);
@@ -180,6 +184,32 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
         else root.Resources.Remove(typeof(Button));
     }
 
+    internal void ConfigureBranchMenu(ContextMenu menu) => branchButton.ContextMenu = menu;
+
+    internal void SetCurrentBranch(string path, string? branch)
+    {
+        if (!WorktreePath.Comparer.Equals(path, worktree)) return;
+        var label = branch ?? "Branch unavailable";
+        if (branchButton.Tag is string previous && WorktreePath.Comparer.Equals(previous, path) &&
+            worktreeNameText.Text == label && branchButton.IsEnabled == (branch is not null)) return;
+        CloseBranchMenu();
+        branchButton.Tag = path;
+        branchButton.IsEnabled = branch is not null;
+        worktreeNameText.Text = label;
+        AutomationProperties.SetName(branchButton, branch is null ? "Branch unavailable" : "Branch " + branch);
+    }
+
+    private void CloseBranchMenu()
+    {
+        if (branchButton.ContextMenu is not { } menu) return;
+        menu.Tag = null;
+        menu.IsOpen = false;
+    }
+
+    internal bool IsCurrentBranch(string path, string branch) =>
+        !disposed && branchButton.IsEnabled && WorktreePath.Comparer.Equals(worktree, path) &&
+        string.Equals(worktreeNameText.Text, branch, StringComparison.Ordinal);
+
     internal void Select(string path, string? branch)
     {
         if (disposed) return;
@@ -195,8 +225,7 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
         activeFileIdentity = null;
         worktree = path; mainBranch = branch;
         SetActionStatus(string.Empty);
-        worktreeNameText.Text = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar)) is { Length: > 0 } name ? name : path;
-        AutomationProperties.SetName(worktreeNameText, "Worktree " + worktreeNameText.Text);
+        SetCurrentBranch(path, null);
         if (hadSelection) SelectionInvalidated?.Invoke();
         coordinator.Select(path, branch);
         SetStatus(coordinator.StopMessage ?? (coordinator.IsPaused ? "Git refresh stopped. Automatic refresh is paused. Retry to update." : string.Empty));
@@ -220,8 +249,11 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
         activeFileIdentity = null;
         worktree = null; mainBranch = null;
         SetActionStatus(string.Empty);
+        branchButton.IsEnabled = false;
+        branchButton.Tag = null;
+        CloseBranchMenu();
         worktreeNameText.Text = string.Empty;
-        AutomationProperties.SetName(worktreeNameText, string.Empty);
+        AutomationProperties.SetName(branchButton, string.Empty);
         coordinator.Select(null, null);
         rows.Children.Clear(); fileButtons.Clear(); sections.Clear();
         SetStatus("Review unavailable for orphaned terminals. Select an available worktree.");
@@ -665,7 +697,7 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
         RequestRefreshAfterAction();
     }
 
-    private void SetActionStatus(string message)
+    internal void SetActionStatus(string message)
     {
         actionStatus.Text = message;
         if (message.Length == 0)
@@ -784,6 +816,8 @@ internal sealed class WorktreeReviewSidebar : UserControl, IDisposable
     {
         if (disposed) return;
         disposed = true;
+        CloseBranchMenu();
+        branchButton.ContextMenu = null;
         actionLifetime.Cancel();
         actionLifetime.Dispose();
         refreshRunning = false;

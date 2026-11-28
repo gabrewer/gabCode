@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Automation;
-using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using GabCode.Windows.Projects;
 
@@ -13,12 +12,45 @@ public partial class MainWindow
     private readonly GitSidebarStashActions stashActions = new();
     private readonly CancellationTokenSource stashWindowLifetime = new();
 
+    private ContextMenu CreateBranchStashMenu()
+    {
+        var menu = new ContextMenu();
+        AutomationProperties.SetName(menu, "Branch stash actions");
+        var stash = new MenuItem { Header = "Stash All Changes…" };
+        var latest = new MenuItem { Header = "Pop Latest…", Tag = "PopLatest", IsEnabled = false };
+        var selected = new MenuItem { Header = "Pop Stash…", Tag = "PopStash", IsEnabled = false };
+        stash.Click += StashAllChanges_Click;
+        latest.Click += PopLatestStash_Click;
+        selected.Click += PopSelectedStash_Click;
+        menu.Items.Add(stash); menu.Items.Add(latest); menu.Items.Add(selected);
+        menu.Opened += StashMenu_Opened;
+        menu.Closed += StashMenu_Closed;
+        return menu;
+    }
+
+    private WorktreeNavigationEntry? StashContextEntry(object sender)
+    {
+        if (sender is not MenuItem { Parent: ContextMenu { Tag: StashMenuCapture capture } } ||
+            !ReferenceEquals(project, capture.Project) ||
+            reviewSidebar?.IsCurrentBranch(capture.Target, capture.Branch) != true) return null;
+        return worktreeState?.Entries.FirstOrDefault(entry => entry.Availability == WorktreeAvailability.Available &&
+            WorktreePath.Comparer.Equals(entry.Path, capture.Target) && entry.Branch == capture.Branch);
+    }
+
     private async void StashMenu_Opened(object sender, RoutedEventArgs e)
     {
-        if (sender is not ContextMenu menu ||
-            menu.PlacementTarget is not ListBoxItem { Tag: WorktreeNavigationEntry entry } ||
-            entry.Availability != WorktreeAvailability.Available) return;
-        var capture = new StashMenuCapture(entry.Path);
+        if (sender is not ContextMenu menu) return;
+        menu.Tag = null;
+        if (menu.PlacementTarget is not Button { Tag: string path } ||
+            project is not { } selection || !WorktreePath.Comparer.Equals(selection.ProjectFolder, path) ||
+            worktreeState?.Entries.FirstOrDefault(entry => entry.Availability == WorktreeAvailability.Available &&
+                WorktreePath.Comparer.Equals(entry.Path, path)) is not { } entry ||
+            reviewSidebar?.IsCurrentBranch(path, entry.Branch) != true)
+        {
+            menu.IsOpen = false;
+            return;
+        }
+        var capture = new StashMenuCapture(entry.Path, entry.Branch, selection);
         menu.Tag = capture;
         SetPopAvailability(menu, capture);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stashWindowLifetime.Token);
@@ -63,18 +95,18 @@ public partial class MainWindow
 
     private async void StashAllChanges_Click(object sender, RoutedEventArgs e)
     {
-        if (ContextEntry(sender) is { } entry) await RunSidebarStashAsync(entry, null);
+        if (StashContextEntry(sender) is { } entry) await RunSidebarStashAsync(entry, null);
     }
 
     private async void PopLatestStash_Click(object sender, RoutedEventArgs e)
     {
-        if (ContextEntry(sender) is { } entry && StashEntries(sender, entry) is { Count: > 0 } list)
+        if (StashContextEntry(sender) is { } entry && StashEntries(sender, entry) is { Count: > 0 } list)
             await RunSidebarStashAsync(entry, list[0]);
     }
 
     private async void PopSelectedStash_Click(object sender, RoutedEventArgs e)
     {
-        if (ContextEntry(sender) is not { } entry || StashEntries(sender, entry) is not { Count: > 0 } list)
+        if (StashContextEntry(sender) is not { } entry || StashEntries(sender, entry) is not { Count: > 0 } list)
             return;
         var workspaceAtPickerOpen = project;
         var selection = PickStash(entry.Path, list);
@@ -92,8 +124,9 @@ public partial class MainWindow
         var selection = project;
         var token = stashWindowLifetime.Token;
         bool StillCurrent() => !token.IsCancellationRequested && ReferenceEquals(project, selection) &&
+            reviewSidebar?.IsCurrentBranch(entry.Path, entry.Branch) == true &&
             worktreeState?.Entries.Any(candidate => candidate.Availability == WorktreeAvailability.Available &&
-                WorktreePath.Comparer.Equals(candidate.Path, entry.Path)) == true;
+                WorktreePath.Comparer.Equals(candidate.Path, entry.Path) && candidate.Branch == entry.Branch) == true;
         if (!StillCurrent()) return;
         Task<bool> Confirm() => Task.FromResult(StillCurrent() && MessageBox.Show(this, stash is null
                 ? $"Save staged, unstaged, and untracked changes from {entry.Path}? Ignored files will stay in place."
@@ -104,11 +137,10 @@ public partial class MainWindow
         var result = stash is null
             ? await stashActions.StashAllAsync(entry.Path, Confirm, StillCurrent, token)
             : await stashActions.PopAsync(entry.Path, stash, Confirm, StillCurrent, token);
-        if (!token.IsCancellationRequested && ReferenceEquals(project, selection))
+        if (StillCurrent() && reviewSidebar is { } sidebar)
         {
-            RefreshStatusText.Text = result.Message;
-            FrameworkElementAutomationPeer.CreatePeerForElement(RefreshStatusText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-            if (WorktreePath.Comparer.Equals(project?.ProjectFolder, entry.Path)) reviewSidebar?.RequestRefreshAfterAction();
+            sidebar.SetActionStatus(result.Message);
+            sidebar.RequestRefreshAfterAction();
         }
     }
 
@@ -142,9 +174,11 @@ public partial class MainWindow
         return dialog.ShowDialog() == true && list.SelectedItem is ListBoxItem { Tag: SidebarStash selected } ? selected : null;
     }
 
-    private sealed class StashMenuCapture(string target)
+    private sealed class StashMenuCapture(string target, string branch, ProjectContext project)
     {
         internal string Target { get; } = target;
+        internal string Branch { get; } = branch;
+        internal ProjectContext Project { get; } = project;
         internal IReadOnlyList<SidebarStash>? Entries { get; set; }
         internal string? Error { get; set; }
     }
