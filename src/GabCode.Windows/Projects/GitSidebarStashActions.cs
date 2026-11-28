@@ -48,13 +48,27 @@ internal sealed class GitSidebarStashActions(Func<Task>? afterPop = null)
     private async Task<SidebarActionResult> ExecuteAsync(string worktree, SidebarStash? selection, Func<Task<bool>> confirm,
         Func<bool>? current, CancellationToken token, SidebarBranch? expectedBranch)
     {
-        if (!GitSidebarMutationCommand.ActionSlot.Wait(0))
-            return new(false, "Another Git sidebar action is in progress.");
         Target? target = null;
+        GitSidebarWindowsPath? pinnedCommon = null;
+        FileStream? repositoryLease = null;
+        IDisposable? worktreeLease = null;
         var dispatched = false;
         try
         {
             target = await ResolveAsync(worktree, token);
+            token.ThrowIfCancellationRequested();
+            pinnedCommon = GitSidebarWindowsPath.PinParent(Path.Combine(target.CommonDir, "HEAD"));
+            // Only stash transactions use this file. The OS releases its open handle
+            // on exit; the empty file itself is not a sentinel and must not be deleted.
+            try
+            {
+                repositoryLease = GitSidebarWindowsPath.OpenFile(Path.Combine(target.CommonDir, "gabcode-stash-action.lock"),
+                    writable: true, FileMode.OpenOrCreate, FileShare.None) ?? throw new IOException("Could not acquire repository stash admission.");
+            }
+            catch (Win32Exception e) when (e.NativeErrorCode == 32)
+            { return new(false, "Another stash action is in progress for this repository."); }
+            worktreeLease = GitSidebarMutationCommand.TryEnterWorktree(target.Root);
+            if (worktreeLease is null) return new(false, "Another Git sidebar action is in progress for this worktree.");
             var branch = await CaptureBranchAsync(target.Root, token);
             if (branch is null || (expectedBranch is not null && branch != expectedBranch)) return BranchChanged();
             var originalList = await ListAsync(target, token);
@@ -66,7 +80,6 @@ internal sealed class GitSidebarStashActions(Func<Task>? afterPop = null)
             var link = Path.Combine(target.Root, ".git");
             using var root = GitSidebarWindowsPath.PinParent(link);
             using var metadata = GitSidebarWindowsPath.PinParent(target.Index);
-            using var common = GitSidebarWindowsPath.PinParent(Path.Combine(target.CommonDir, "HEAD"));
             // In a linked tree, hold .git itself across the final identity check and
             // dispatch so the path cannot be redirected to a different index/common dir.
             using var pointer = Directory.Exists(link) ? null :
@@ -113,7 +126,12 @@ internal sealed class GitSidebarStashActions(Func<Task>? afterPop = null)
             var reason = e is OperationCanceledException ? "Git stash action cancelled." : $"Git stash action stopped: {e.Message}";
             return dispatched && target is not null ? await ObservedFailureAsync(target, reason) : new(false, reason);
         }
-        finally { GitSidebarMutationCommand.ActionSlot.Release(); }
+        finally
+        {
+            worktreeLease?.Dispose();
+            repositoryLease?.Dispose();
+            pinnedCommon?.Dispose();
+        }
     }
 
     private async Task<SidebarActionResult> PopWithPrivateIndexAsync(Target target, SidebarStash selection,

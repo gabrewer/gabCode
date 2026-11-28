@@ -207,6 +207,7 @@ public sealed class GitSidebarStashActionsTests
     public async Task Overlapping_windows_cannot_mutate_and_cancelled_confirmation_never_dispatches()
     {
         using var repo = new ActionRepository(); await repo.InitializeAsync();
+        using var other = new ActionRepository(); await other.InitializeAsync();
         using var cancel = new CancellationTokenSource();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var confirm = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -222,12 +223,66 @@ public sealed class GitSidebarStashActionsTests
             var sibling = await new GitSidebarStashActions().StashAllAsync(repo.Secondary,
                 () => throw new InvalidOperationException("The overlap should not be presented."));
             Assert.False(sibling.Success);
-            Assert.Contains("in progress", sibling.Message);
+            Assert.Contains("stash action is in progress", sibling.Message, StringComparison.OrdinalIgnoreCase);
+            var independent = await new GitSidebarStashActions().StashAllAsync(other.Primary, () => Task.FromResult(true));
+            Assert.True(independent.Success, independent.Message);
         }
         finally { cancel.Cancel(); confirm.TrySetResult(true); }
         var stopped = await first;
         Assert.False(stopped.Success);
         Assert.Equal(before, await repo.ObserveAsync(repo.Primary));
+        var retry = await new GitSidebarStashActions().StashAllAsync(repo.Primary, () => Task.FromResult(true));
+        Assert.True(retry.Success, retry.Message);
+    }
+
+    [Fact]
+    public async Task Another_process_holding_repository_stash_admission_refuses_only_that_repository()
+    {
+        using var repo = new ActionRepository(); await repo.InitializeAsync();
+        using var other = new ActionRepository(); await other.InitializeAsync();
+        await repo.GitAsync(repo.Primary, "stash", "push", "-m", "already there");
+        await ActionRepository.PutAsync(repo.Primary, "retry", "stash on release\n");
+        var common = (await repo.GitAsync(repo.Primary, "rev-parse", "--path-format=absolute", "--git-common-dir")).Trim();
+        var lockPath = Path.Combine(common, "gabcode-stash-action.lock");
+        var marker = Path.Combine(Path.GetTempPath(), "gabcode-stash-holder-" + Guid.NewGuid().ToString("N"));
+        var script = Path.Combine(Path.GetTempPath(), "gabcode-stash-holder-" + Guid.NewGuid().ToString("N") + ".ps1");
+        await File.WriteAllTextAsync(script, "param($lockPath,$marker)\n$h=[IO.File]::Open($lockPath,'OpenOrCreate','ReadWrite','None'); try { [IO.File]::WriteAllText($marker,'ready'); Start-Sleep -Seconds 30 } finally { $h.Dispose() }");
+        var start = new System.Diagnostics.ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-File", script, lockPath, marker }) start.ArgumentList.Add(arg);
+        using var holder = System.Diagnostics.Process.Start(start)!;
+        try
+        {
+            var limit = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            while (!File.Exists(marker) && !holder.HasExited && DateTime.UtcNow < limit) await Task.Delay(25);
+            Assert.True(File.Exists(marker), "Lock-holder process did not start.");
+            var original = await repo.ObserveAsync(repo.Primary);
+            var sibling = await repo.ObserveAsync(repo.Secondary);
+            var service = new GitSidebarStashActions();
+            Assert.Equal(2, (await new GitWorktreeDiscovery().DiscoverEntriesAsync(repo.Secondary)).Count);
+            var snapshot = await new WorktreeChangeReviewService().GetSnapshotAsync(repo.Primary, "main");
+            Assert.False(snapshot.IsStale, snapshot.Error);
+            var selected = Assert.Single(await service.ListAsync(repo.Secondary)); // Read-only stash listing is not gated.
+            var result = await service.StashAllAsync(repo.Primary, () => throw new Exception("Conflicting action must not confirm."));
+            var pop = await service.PopAsync(repo.Secondary, selected, () => throw new Exception("Conflicting Pop must not confirm."));
+            Assert.False(result.Success);
+            Assert.False(pop.Success);
+            Assert.Contains("stash action is in progress", result.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(result.Message, pop.Message);
+            Assert.Equal(original, await repo.ObserveAsync(repo.Primary));
+            Assert.Equal(sibling, await repo.ObserveAsync(repo.Secondary));
+            var independent = await new GitSidebarStashActions().StashAllAsync(other.Primary, () => Task.FromResult(true));
+            Assert.True(independent.Success, independent.Message);
+            holder.Kill(entireProcessTree: true);
+            await holder.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            var resumed = await new GitSidebarStashActions().StashAllAsync(repo.Primary, () => Task.FromResult(true));
+            Assert.True(resumed.Success, resumed.Message);
+        }
+        finally
+        {
+            if (!holder.HasExited) { holder.Kill(entireProcessTree: true); await holder.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
+            if (File.Exists(marker)) File.Delete(marker);
+            if (File.Exists(script)) File.Delete(script);
+        }
     }
 
     [Fact]
