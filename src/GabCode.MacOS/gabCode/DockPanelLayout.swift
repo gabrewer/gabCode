@@ -8,6 +8,7 @@ struct DockPanelState: Codable, Equatable {
     var lastDock: DockPanelEdge
     var pinned: Bool = true
     var size: Double = 240
+    var bottomSize: Double? = 240
     var floatingFrame: CGRect?
 }
 
@@ -16,14 +17,17 @@ struct DockPanelLayout: Codable, Equatable {
     var review: DockPanelState
     static let defaultLayout = DockPanelLayout(
         navigation: DockPanelState(edge: .left, lastDock: .left),
-        review: DockPanelState(edge: .right, lastDock: .right, size: 290)
+        review: DockPanelState(edge: .right, lastDock: .right, size: 290, bottomSize: 290)
     )
     private mutating func update(_ panel: DockPanelID, _ action: (inout DockPanelState) -> Void) {
         switch panel { case .navigation: action(&navigation); case .review: action(&review) }
     }
     mutating func dock(_ panel: DockPanelID, at edge: DockPanelEdge) {
         guard edge != .floating else { return }
-        update(panel) { $0.edge = edge; $0.lastDock = edge }
+        update(panel) {
+            if $0.bottomSize == nil { $0.bottomSize = $0.size }
+            $0.edge = edge; $0.lastDock = edge
+        }
     }
     mutating func float(_ panel: DockPanelID) {
         update(panel) { $0.edge = .floating }
@@ -52,7 +56,7 @@ final class DockPanelLayoutStore {
               Set(object.keys) == Set(["navigation", "review"]),
               var layout = try? JSONDecoder().decode(DockPanelLayout.self, from: data) else { return .defaultLayout }
         func valid(_ state: DockPanelState) -> Bool {
-            state.size.isFinite && (100...2000).contains(state.size) && state.lastDock != .floating &&
+            state.size.isFinite && (100...1_000_000).contains(state.size) && (state.bottomSize.map { $0.isFinite && (100...2000).contains($0) } ?? true) && state.lastDock != .floating &&
             (state.floatingFrame.map { $0.origin.x.isFinite && $0.origin.y.isFinite && $0.width.isFinite && $0.height.isFinite && $0.width >= 100 && $0.height >= 100 } ?? true)
         }
         guard valid(layout.navigation), valid(layout.review) else { return .defaultLayout }

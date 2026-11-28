@@ -65,9 +65,10 @@ struct WorkspaceProjectView: View {
     var body: some View {
         Group {
             if controller.state == .ready, let descriptor = controller.activeDescriptor {
+                GeometryReader { geometry in
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
-                    dockEdge(.left)
+                    dockEdge(.left, availableWidth: geometry.size.width)
                     VStack(spacing: 0) {
                         if let fallbackNotice = controller.fallbackNotice {
                             Text(fallbackNotice)
@@ -114,9 +115,10 @@ struct WorkspaceProjectView: View {
                             )
                         }
                     }
-                    dockEdge(.right)
+                    dockEdge(.right, availableWidth: geometry.size.width)
                     }
-                    dockEdge(.bottom)
+                    dockEdge(.bottom, availableWidth: geometry.size.width)
+                }
                 }
                 .background { floatingDockPanels }
                 .overlay { dockPreview }
@@ -264,23 +266,40 @@ struct WorkspaceProjectView: View {
     }
 
     @ViewBuilder
-    private func dockEdge(_ edge: DockPanelEdge) -> some View {
+    private func dockEdge(_ edge: DockPanelEdge, availableWidth: CGFloat) -> some View {
         let panels = DockPanelID.allCases.filter { docking.state($0).edge == edge }
         if !panels.isEmpty {
-            let size = CGFloat(panels.map { docking.state($0).size }.max() ?? 240)
+            let size = CGFloat(panels.map { edge == .bottom ? (docking.state($0).bottomSize ?? docking.state($0).size) : docking.state($0).size }.max() ?? 240)
             if edge == .bottom {
                 HStack(spacing: 1) {
                     ForEach(panels, id: \.self) { dockedPanelOrTab($0) }
                 }.frame(height: panels.contains(where: { docking.isPanelVisible($0) }) ? min(175, max(155, size * 0.65)) : 30)
             } else {
-                let other = DockPanelID.allCases.first { docking.state($0).edge == (edge == .left ? .right : .left) }
+                let opposite: DockPanelEdge = edge == .left ? .right : .left
+                let others = DockPanelID.allCases.filter { docking.state($0).edge == opposite }
+                let otherVisible = others.contains { docking.isPanelVisible($0) }
+                let otherWidth = others.isEmpty ? CGFloat(0) : otherVisible ? max(others.map(\.minimumWidth).max() ?? 0, CGFloat(others.map { docking.state($0).size }.max() ?? 0)) + 6 : 150
                 let minOwn = panels.map(\.minimumWidth).max() ?? 190
-                let allowed = other == nil ? 490 : edge == .left ? 300 : 290
-                VStack(spacing: 1) {
-                    ForEach(panels, id: \.self) { dockedPanelOrTab($0) }
-                }.frame(width: panels.contains(where: { docking.isPanelVisible($0) }) ? min(CGFloat(allowed), max(minOwn, size)) : 150)
+                let visible = panels.contains { docking.isPanelVisible($0) }
+                let otherMin = others.isEmpty ? CGFloat(0) : otherVisible ? (others.map(\.minimumWidth).max() ?? 0) : 150
+                let allocated = WorkspaceWindowLayout.sideColumnWidths(leftRequested: size, rightRequested: max(0, otherWidth - (otherVisible ? 6 : 0)), leftMinimum: minOwn, rightMinimum: otherMin, availableWidth: availableWidth)
+                let actual = allocated.left
+                let maximum = WorkspaceWindowLayout.sideColumnWidth(requested: .greatestFiniteMagnitude, ownMinimum: minOwn, otherWidth: allocated.right + (otherVisible ? 6 : 0), availableWidth: availableWidth - 6)
+                HStack(spacing: 0) {
+                    if edge == .right && visible { sideDivider(edge, width: actual, minimum: minOwn, maximum: maximum, opposite: otherVisible ? allocated.right : 0) }
+                    VStack(spacing: 1) {
+                        ForEach(panels, id: \.self) { dockedPanelOrTab($0) }
+                    }.frame(width: visible ? actual : 150).clipped()
+                    if edge == .left && visible { sideDivider(edge, width: actual, minimum: minOwn, maximum: maximum, opposite: otherVisible ? allocated.right : 0) }
+                }
             }
         }
+    }
+
+    private func sideDivider(_ edge: DockPanelEdge, width: CGFloat, minimum: CGFloat, maximum: CGFloat, opposite: CGFloat) -> some View {
+        DockSideDivider(manager: docking, edge: edge, width: width, minimum: minimum, maximum: maximum, oppositeWidth: opposite)
+            .frame(width: 6)
+            .background(Color(nsColor: .separatorColor).opacity(0.15))
     }
 
     @ViewBuilder

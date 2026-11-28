@@ -158,6 +158,16 @@ final class DockPanelHost: ObservableObject {
         if activate { window.makeKeyAndOrderFront(nil) }
     }
 
+    func resizeSide(_ edge: DockPanelEdge, to width: CGFloat) {
+        guard !closing, edge == .left || edge == .right, width.isFinite else { return }
+        for panel in DockPanelID.allCases where state(panel).edge == edge {
+            withState(panel) {
+                if $0.bottomSize == nil { $0.bottomSize = $0.size }
+                $0.size = max(panel.minimumWidth, width)
+            }
+        }
+    }
+
     func resize(_ panel: DockPanelID, by delta: CGFloat) {
         guard !closing, delta.isFinite else { return }
         if let window = windows[panel] {
@@ -167,8 +177,10 @@ final class DockPanelHost: ObservableObject {
             frame.size.width = max(window.minSize.width, frame.width + delta)
             frame.size.height = max(225, frame.height + delta)
             window.setFrame(WorkspaceWindowLayout.fittedFrame(frame, in: bounds), display: true)
+        } else if state(panel).edge == .left || state(panel).edge == .right {
+            resizeSide(state(panel).edge, to: state(panel).size + delta)
         } else {
-            withState(panel) { $0.size = min(490, max(panel.minimumWidth, $0.size + delta)) }
+            withState(panel) { $0.bottomSize = min(490, max(panel.minimumWidth, ($0.bottomSize ?? $0.size) + delta)) }
         }
     }
 
@@ -346,6 +358,59 @@ struct DockRetainedPanel: NSViewRepresentable {
             hosted.leadingAnchor.constraint(equalTo: container.leadingAnchor), hosted.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             hosted.topAnchor.constraint(equalTo: container.topAnchor), hosted.bottomAnchor.constraint(equalTo: container.bottomAnchor)
         ])
+    }
+}
+
+@MainActor
+struct DockSideDivider: NSViewRepresentable {
+    let manager: DockPanelHost
+    let edge: DockPanelEdge
+    let width: CGFloat
+    let minimum: CGFloat
+    let maximum: CGFloat
+    let oppositeWidth: CGFloat
+    func makeNSView(context: Context) -> Capture {
+        let view = Capture()
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.15).cgColor
+        return view
+    }
+    func updateNSView(_ view: Capture, context: Context) {
+        view.manager = manager; view.edge = edge; view.width = width; view.minimum = minimum; view.maximum = maximum; view.oppositeWidth = oppositeWidth
+        view.setAccessibilityElement(true)
+        view.setAccessibilityRole(.splitter)
+        view.setAccessibilityIdentifier("\(edge.rawValue)-side-resize-divider")
+        view.setAccessibilityLabel("Resize \(edge.rawValue) sidebar")
+        view.window?.invalidateCursorRects(for: view)
+    }
+    final class Capture: NSView {
+        weak var manager: DockPanelHost?
+        var edge = DockPanelEdge.left
+        var width: CGFloat = 0, minimum: CGFloat = 0, maximum: CGFloat = 0, oppositeWidth: CGFloat = 0
+        private var start: (x: CGFloat, width: CGFloat, opposite: CGFloat, maximum: CGFloat)?
+        override var acceptsFirstResponder: Bool { true }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { bounds.contains(convert(point, from: superview)) ? self : nil }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .columnResize) }
+        override func draw(_ dirtyRect: NSRect) {
+            NSColor.separatorColor.setFill()
+            NSRect(x: bounds.midX - 0.5, y: 0, width: 1, height: bounds.height).fill()
+        }
+        override func mouseDown(with event: NSEvent) {
+            guard let window = event.window else { return }
+            start = (window.convertPoint(toScreen: event.locationInWindow).x, width, oppositeWidth, maximum)
+        }
+        override func mouseDragged(with event: NSEvent) {
+            guard let start, let window = event.window else { return }
+            let x = window.convertPoint(toScreen: event.locationInWindow).x
+            let delta = (x - start.x) * (edge == .left ? 1 : -1)
+            let target = min(start.maximum, max(minimum, start.width + delta))
+            guard abs(target - width) > 0.01 else { return }
+            let opposite: DockPanelEdge = edge == .left ? .right : .left
+            if start.opposite > 0 { manager?.resizeSide(opposite, to: start.opposite) }
+            manager?.resizeSide(edge, to: target)
+        }
+        override func mouseUp(with event: NSEvent) { start = nil }
     }
 }
 

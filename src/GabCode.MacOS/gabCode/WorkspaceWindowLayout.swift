@@ -17,6 +17,22 @@ enum WorkspaceWindowLayout {
     static let defaultWidth: CGFloat = 1_180
     static let defaultHeight: CGFloat = 720
 
+    static func sideColumnWidths(leftRequested: CGFloat, rightRequested: CGFloat, leftMinimum: CGFloat, rightMinimum: CGFloat, availableWidth: CGFloat) -> (left: CGFloat, right: CGFloat) {
+        let budget = max(leftMinimum + rightMinimum, availableWidth - terminalMinimumWidth - 12)
+        let left = max(leftMinimum, leftRequested), right = max(rightMinimum, rightRequested)
+        let extra = max(0, budget - leftMinimum - rightMinimum)
+        let desired = max(0, left - leftMinimum) + max(0, right - rightMinimum)
+        guard desired > extra, desired > 0 else { return (left, right) }
+        return (leftMinimum + extra * max(0, left - leftMinimum) / desired,
+                rightMinimum + extra * max(0, right - rightMinimum) / desired)
+    }
+
+    static func sideColumnWidth(requested: CGFloat, ownMinimum: CGFloat, otherWidth: CGFloat, availableWidth: CGFloat) -> CGFloat {
+        guard requested.isFinite, ownMinimum.isFinite, otherWidth.isFinite, availableWidth.isFinite else { return 0 }
+        let maximum = max(ownMinimum, availableWidth - otherWidth - terminalMinimumWidth)
+        return min(maximum, max(ownMinimum, requested))
+    }
+
     static func sidebarWidth(for windowWidth: CGFloat) -> CGFloat {
         min(
             sidebarMaximumWidth,
@@ -73,10 +89,10 @@ struct WindowMinimumSizeBridge: NSViewRepresentable {
             let environment = ProcessInfo.processInfo.environment
             if let suite = environment["GABCODE_UI_TEST_PREFERENCE_SUITE"], !suite.isEmpty,
                let fixture = environment["GABCODE_UI_TEST_WINDOW_WIDTH"],
-               fixture == "default" || fixture == "minimum" {
+               fixture == "default" || fixture == "minimum" || fixture == "wide" {
                 // Use content size rather than a scene default, which restoration can override.
                 var size = window.contentRect(forFrameRect: window.frame).size
-                size.width = fixture == "minimum" ? window.contentMinSize.width : WorkspaceWindowLayout.defaultWidth
+                size.width = fixture == "minimum" ? window.contentMinSize.width : fixture == "wide" ? 1_600 : WorkspaceWindowLayout.defaultWidth
                 window.setContentSize(size)
             }
             #endif

@@ -547,6 +547,31 @@ final class gabCodeUITests: XCTestCase {
     }
 
     @MainActor
+    func testDraggingSidebarDividerChangesWidthAndPreservesWorkspace() throws {
+        let fixture = try makeWorkspaceFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        app.launchArguments.append(fixture.descriptor.path)
+        app.launchEnvironment["GABCODE_UI_TEST_WINDOW_WIDTH"] = "wide"
+        app.launch()
+        let divider = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Resize left sidebar")).firstMatch
+        XCTAssertTrue(divider.waitForExistence(timeout: 12))
+        app.activate()
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).click()
+        let before = divider.frame.midX
+        let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+        start.click(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 80, dy: 0)))
+        XCTAssertGreaterThan(divider.frame.midX, before + 40)
+        let right = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Resize right sidebar")).firstMatch
+        XCTAssertTrue(right.waitForExistence(timeout: 5))
+        let oldRight = right.frame.midX
+        let rightStart = right.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+        rightStart.click(forDuration: 0.2, thenDragTo: rightStart.withOffset(CGVector(dx: -80, dy: 0)))
+        XCTAssertLessThan(right.frame.midX, oldRight - 40)
+        XCTAssertTrue(app.buttons["refresh-change-review"].exists)
+        XCTAssertEqual(app.staticTexts["terminal-directory-path"].value as? String, fixture.primary.path)
+    }
+
+    @MainActor
     func testAutoHideRevealPinAndResetRemainAccessible() throws {
         let fixture = try makeWorkspaceFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
