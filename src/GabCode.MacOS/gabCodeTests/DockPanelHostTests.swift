@@ -153,6 +153,56 @@ final class DockPanelHostTests: XCTestCase {
         XCTAssertEqual(reset, .defaultLayout)
     }
 
+    func testDragFeedbackTracksPointerAndClearsOnCancelAndDrop() throws {
+        let owner = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        owner.isReleasedWhenClosed = false
+        defer { owner.close() }
+        let host = DockPanelHost()
+        host.configure(owner: owner, workspace: URL(fileURLWithPath: "/tmp/drag-feedback-\(UUID()).gabcode-workspace"), defaults: .standard)
+        let frame = owner.contentRect(forFrameRect: owner.frame)
+        let start = NSPoint(x: frame.midX, y: frame.midY)
+        host.beginDrag(.navigation, at: start)
+        XCTAssertNil(host.dragFeedback)
+        host.updateDrag(at: NSPoint(x: start.x + 3, y: start.y))
+        XCTAssertNil(host.dragFeedback)
+        let left = NSPoint(x: frame.minX + 20, y: frame.midY)
+        host.updateDrag(at: left)
+        XCTAssertEqual(host.dragFeedback?.panel, .navigation)
+        XCTAssertEqual(host.dragFeedback?.point, left)
+        XCTAssertEqual(host.preview, .left)
+        let badge = try XCTUnwrap(host.dragBadge)
+        let initialOrigin = badge.frame.origin
+        XCTAssertTrue(badge.isVisible)
+        XCTAssertTrue(badge.ignoresMouseEvents)
+        XCTAssertFalse(badge.canBecomeKey)
+        let outside = NSPoint(x: frame.maxX + 20, y: frame.midY)
+        host.updateDrag(at: outside)
+        XCTAssertTrue(host.dragBadge === badge)
+        XCTAssertNotEqual(badge.frame.origin, initialOrigin)
+        XCTAssertEqual(host.preview, .floating)
+        XCTAssertEqual(host.state(.navigation).edge, .left)
+        let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: owner.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+        NSApp.sendEvent(escape)
+        XCTAssertFalse(badge.isVisible)
+        XCTAssertNil(host.dragFeedback); XCTAssertNil(host.preview)
+        host.beginDrag(.navigation, at: start)
+        let right = NSPoint(x: frame.maxX - 20, y: frame.midY)
+        host.updateDrag(at: right)
+        XCTAssertEqual(host.preview, .right)
+        host.finishDrag(at: right)
+        XCTAssertEqual(host.state(.navigation).edge, .right)
+        XCTAssertNil(host.dragFeedback); XCTAssertNil(host.preview)
+        host.beginDrag(.review, at: start)
+        host.updateDrag(at: NSPoint(x: frame.midX, y: frame.minY + 20))
+        XCTAssertEqual(host.preview, .bottom)
+        let closingBadge = try XCTUnwrap(host.dragBadge)
+        host.ownerClosed()
+        XCTAssertNil(host.dragBadge)
+        XCTAssertNil(host.preview)
+        XCTAssertFalse(closingBadge.isVisible)
+    }
+
     func testCancelAndSharedEdgeMovesDoNotMutateOtherPanel() {
         let owner = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
         owner.isReleasedWhenClosed = false

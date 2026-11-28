@@ -94,6 +94,9 @@ struct WindowMinimumSizeBridge: NSViewRepresentable {
                 var size = window.contentRect(forFrameRect: window.frame).size
                 size.width = fixture == "minimum" ? window.contentMinSize.width : fixture == "wide" ? 1_600 : WorkspaceWindowLayout.defaultWidth
                 window.setContentSize(size)
+                if let screen = window.screen ?? NSScreen.main {
+                    window.setFrame(WorkspaceWindowLayout.fittedFrame(window.frame, in: screen.visibleFrame), display: true)
+                }
             }
             #endif
         }
