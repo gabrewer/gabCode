@@ -89,6 +89,23 @@ final class DockPanelLayoutTests: XCTestCase {
         }
     }
 
+    func testStackRatioPersistenceAndLegacyMigration() throws {
+        let suite = "stack-test-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = DockPanelLayoutStore(defaults: defaults)
+        let url = URL(fileURLWithPath: "/tmp/stack.gabcode-workspace")
+        var layout = DockPanelLayout.defaultLayout
+        layout.stackRatio = 0.7
+        store.save(layout, workspace: url)
+        XCTAssertEqual(store.load(workspace: url, screens: []).stackRatio, 0.7)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(layout)) as? [String: Any])
+        object.removeValue(forKey: "stackRatio")
+        defaults.set(try JSONSerialization.data(withJSONObject: object), forKey: store.key(for: url))
+        XCTAssertEqual(store.load(workspace: url, screens: []).stackRatio, 0.5)
+        layout.reset(); XCTAssertEqual(layout.stackRatio, 0.5)
+    }
+
     func testDefaultsAndIndependentLastClose() throws {
         let suite = "dock-layout-test-\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

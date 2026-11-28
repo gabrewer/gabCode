@@ -111,6 +111,7 @@ final class DockPanelHost: ObservableObject {
                 return nil
             }
             if event.type == .leftMouseDown, let window = event.window, window === self.owner {
+                if window.contentView?.hitTest(event.locationInWindow) is DockStackDivider.Capture { return event }
                 for panel in Array(self.revealed) {
                     let views = [self.hosts[panel], self.edgeControls[panel]?.view].compactMap { $0 }
                     if !views.contains(where: { $0.bounds.contains($0.convert(event.locationInWindow, from: nil)) }) {
@@ -161,6 +162,13 @@ final class DockPanelHost: ObservableObject {
         windows[panel] = window
         owner.addChildWindow(window, ordered: .above)
         if activate { window.makeKeyAndOrderFront(nil) }
+    }
+
+    func resizeStack(to ratio: CGFloat) {
+        guard !closing, ratio.isFinite else { return }
+        let ratio = Double(min(1, max(0, ratio)))
+        guard layout.stackRatio != ratio else { return }
+        layout.stackRatio = ratio
     }
 
     func resizeSide(_ edge: DockPanelEdge, to width: CGFloat) {
@@ -476,6 +484,56 @@ struct DockSideDivider: NSViewRepresentable {
             manager?.resizeSide(edge, to: target)
         }
         override func mouseUp(with event: NSEvent) { start = nil }
+    }
+}
+
+@MainActor
+struct DockStackDivider: NSViewRepresentable {
+    let manager: DockPanelHost
+    let height: CGFloat
+    let upper: CGFloat
+    let minimum: CGFloat
+    func makeNSView(context: Context) -> Capture { Capture() }
+    func updateNSView(_ view: Capture, context: Context) {
+        view.manager = manager; view.height = height; view.upper = upper; view.minimum = minimum
+        view.setAccessibilityElement(true); view.setAccessibilityRole(.splitter)
+        view.setAccessibilityLabel("Resize stacked panels")
+        view.setAccessibilityOrientation(.horizontal)
+        view.setAccessibilityValue("\(Int((height > 0 ? upper / height : 0.5) * 100)) percent")
+        view.window?.invalidateCursorRects(for: view)
+    }
+    final class Capture: NSView {
+        weak var manager: DockPanelHost?
+        var height: CGFloat = 0, upper: CGFloat = 0, minimum: CGFloat = 0
+        private var start: (screenY: CGFloat, upper: CGFloat)?
+        override var acceptsFirstResponder: Bool { true }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .rowResize) }
+        override func draw(_ dirtyRect: NSRect) {
+            NSColor.separatorColor.setFill()
+            NSRect(x: 0, y: bounds.midY - 0.5, width: bounds.width, height: 1).fill()
+        }
+        override func mouseDown(with event: NSEvent) {
+            guard let window = event.window else { return }
+            start = (window.convertPoint(toScreen: event.locationInWindow).y, upper)
+        }
+        override func mouseDragged(with event: NSEvent) {
+            guard let start, let window = event.window else { return }
+            let screenY = window.convertPoint(toScreen: event.locationInWindow).y
+            setUpper(start.upper + start.screenY - screenY)
+        }
+        override func mouseUp(with event: NSEvent) { start = nil }
+        override func keyDown(with event: NSEvent) {
+            guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+                  event.keyCode == 125 || event.keyCode == 126 else { super.keyDown(with: event); return }
+            setUpper(upper + (event.keyCode == 125 ? 24 : -24))
+        }
+        private func setUpper(_ target: CGFloat) {
+            guard height > minimum * 2 else { return }
+            let next = min(height - minimum, max(minimum, target))
+            guard abs(next - upper) > 0.01 else { return }
+            manager?.resizeStack(to: next / height)
+        }
     }
 }
 

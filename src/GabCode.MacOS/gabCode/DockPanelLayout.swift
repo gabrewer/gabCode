@@ -15,9 +15,10 @@ struct DockPanelState: Codable, Equatable {
 struct DockPanelLayout: Codable, Equatable {
     var navigation: DockPanelState
     var review: DockPanelState
+    var stackRatio: Double? = nil
     static let defaultLayout = DockPanelLayout(
         navigation: DockPanelState(edge: .left, lastDock: .left),
-        review: DockPanelState(edge: .right, lastDock: .right, size: 290, bottomSize: 290)
+        review: DockPanelState(edge: .right, lastDock: .right, size: 290, bottomSize: 290), stackRatio: 0.5
     )
     private mutating func update(_ panel: DockPanelID, _ action: (inout DockPanelState) -> Void) {
         switch panel { case .navigation: action(&navigation); case .review: action(&review) }
@@ -53,13 +54,15 @@ final class DockPanelLayoutStore {
     func load(workspace: URL, screens: [CGRect]) -> DockPanelLayout {
         guard workspace.isFileURL, let data = defaults.data(forKey: key(for: workspace)), data.count <= 65_536,
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              Set(object.keys) == Set(["navigation", "review"]),
+              Set(object.keys).isSubset(of: Set(["navigation", "review", "stackRatio"])),
+              object["navigation"] != nil, object["review"] != nil,
               var layout = try? JSONDecoder().decode(DockPanelLayout.self, from: data) else { return .defaultLayout }
         func valid(_ state: DockPanelState) -> Bool {
             state.size.isFinite && (100...1_000_000).contains(state.size) && (state.bottomSize.map { $0.isFinite && (100...2000).contains($0) } ?? true) && state.lastDock != .floating &&
             (state.floatingFrame.map { $0.origin.x.isFinite && $0.origin.y.isFinite && $0.width.isFinite && $0.height.isFinite && $0.width >= 100 && $0.height >= 100 } ?? true)
         }
-        guard valid(layout.navigation), valid(layout.review) else { return .defaultLayout }
+        guard valid(layout.navigation), valid(layout.review), layout.stackRatio.map({ $0.isFinite && (0...1).contains($0) }) ?? true else { return .defaultLayout }
+        if layout.stackRatio == nil { layout.stackRatio = 0.5 }
         func recover(_ state: inout DockPanelState) {
             if state.edge == .floating {
                 guard let frame = state.floatingFrame,
