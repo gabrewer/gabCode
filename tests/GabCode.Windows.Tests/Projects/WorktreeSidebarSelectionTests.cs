@@ -106,7 +106,7 @@ public sealed class WorktreeSidebarSelectionTests
                     Assert.Equal(new[] { "Stash All Changes…", "Pop Latest…", "Pop Stash…" }, items.Select(item => item.Header.ToString()));
                     Assert.DoesNotContain(WorktreeItems(list).SelectMany(item => item.ContextMenu!.Items.OfType<MenuItem>()), item => item.Header.ToString()!.Contains("Stash"));
                     Assert.Equal("Branch trunk", AutomationProperties.GetName(branch));
-                    Assert.True(items[0].IsEnabled);
+                    Assert.False(items[0].IsEnabled); // Branch identity is loaded only when the menu opens.
                     Assert.False(items[1].IsEnabled);
                     Assert.False(items[2].IsEnabled);
                     list.SelectedItem = FindItem(list, feature);

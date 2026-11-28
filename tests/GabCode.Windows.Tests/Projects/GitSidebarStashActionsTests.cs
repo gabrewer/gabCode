@@ -123,6 +123,64 @@ public sealed class GitSidebarStashActionsTests
         Assert.Equal(b, await repo.ObserveAsync(repo.Secondary));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Branch_switch_during_confirmation_refuses_stash_actions(bool pop, bool differentHead)
+    {
+        using var repo = new ActionRepository(); await repo.InitializeAsync();
+        await repo.GitAsync(repo.Primary, "stash", "push", "-m", "saved");
+        var original = (await repo.GitAsync(repo.Secondary, "branch", "--show-current")).Trim();
+        await repo.GitAsync(repo.Secondary, "branch", "alternate");
+        if (differentHead)
+        {
+            await repo.GitAsync(repo.Secondary, "switch", "alternate");
+            await repo.GitAsync(repo.Secondary, "commit", "--allow-empty", "-m", "other head");
+            await repo.GitAsync(repo.Secondary, "switch", original);
+        }
+        if (!pop) await ActionRepository.PutAsync(repo.Secondary, "untracked", "keep me\n");
+        var service = new GitSidebarStashActions();
+        var selected = Assert.Single(await service.ListAsync(repo.Secondary));
+        var capture = await service.CaptureBranchAsync(repo.Secondary);
+        var before = await repo.ObserveAsync(repo.Secondary);
+        Assert.NotNull(capture);
+        async Task<bool> Confirm()
+        {
+            await repo.GitAsync(repo.Secondary, "switch", "alternate");
+            var current = await service.CaptureBranchAsync(repo.Secondary);
+            Assert.NotNull(current);
+            Assert.Equal("alternate", current.Name);
+            Assert.Equal(differentHead, capture.Head != current.Head);
+            return true;
+        }
+        var result = pop
+            ? await service.PopAsync(repo.Secondary, selected, Confirm, expectedBranch: capture)
+            : await service.StashAllAsync(repo.Secondary, Confirm, expectedBranch: capture);
+        Assert.False(result.Success, result.Message);
+        Assert.Contains("changed", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(before, await repo.ObserveAsync(repo.Secondary));
+        Assert.Equal(selected, Assert.Single(await service.ListAsync(repo.Secondary)));
+        if (!pop) Assert.Equal("keep me\n", await File.ReadAllTextAsync(Path.Combine(repo.Secondary, "untracked")));
+    }
+
+    [Fact]
+    public async Task Advancing_the_displayed_branch_after_menu_open_refuses_before_confirmation()
+    {
+        using var repo = new ActionRepository(); await repo.InitializeAsync();
+        var service = new GitSidebarStashActions();
+        var capture = await service.CaptureBranchAsync(repo.Secondary);
+        Assert.NotNull(capture);
+        await repo.GitAsync(repo.Secondary, "commit", "--allow-empty", "-m", "new HEAD");
+        await ActionRepository.PutAsync(repo.Secondary, "new", "untracked\n");
+        var before = await repo.ObserveAsync(repo.Secondary);
+        var result = await service.StashAllAsync(repo.Secondary, () => throw new Exception("Stale menu must not request confirmation."), expectedBranch: capture);
+        Assert.False(result.Success, result.Message);
+        Assert.Contains("HEAD changed", result.Message);
+        Assert.Equal(before, await repo.ObserveAsync(repo.Secondary));
+    }
+
     [Fact]
     public async Task Duplicate_identity_and_empty_list_are_not_guessed()
     {
