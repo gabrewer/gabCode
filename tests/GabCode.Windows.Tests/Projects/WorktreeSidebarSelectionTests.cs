@@ -179,6 +179,197 @@ public sealed class WorktreeSidebarSelectionTests
         }
     }
 
+    [Fact]
+    public async Task Docking_both_panels_retains_live_terminals_and_review_instance()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "gabCode docking Ω", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            RunGit(root, "init", "-b", "main");
+            RunGit(root, "config", "user.email", "tests@gabcode.local");
+            RunGit(root, "config", "user.name", "gabCode Tests");
+            File.WriteAllText(Path.Combine(root, "review.txt"), "before");
+            RunGit(root, "add", "review.txt");
+            RunGit(root, "commit", "-m", "fixture");
+            File.WriteAllText(Path.Combine(root, "review.txt"), "after");
+            await RunOnStaAsync(async () =>
+            {
+                var window = new MainWindow(new ProjectContext("Dock", root, "main"), CreateCmdResolver(), new CloseTerminalsConfirmation());
+                try
+                {
+                    window.Show();
+                    await WaitUntilAsync(() => window.PiTerminal?.ProcessId is not null && window.CommandsTerminal?.ProcessId is not null);
+                    var first = window.PiTerminal;
+                    var second = window.CommandsTerminal;
+                    var firstPid = first!.ProcessId;
+                    var secondPid = second!.ProcessId;
+                    var observedOutput = new System.Text.StringBuilder();
+                    first.Session!.Connection.TerminalOutput += (_, e) => observedOutput.Append(e.Data);
+                    await first.Session.WriteInputAsync("echo BEFORE_DOCK\r");
+                    await WaitUntilAsync(() => observedOutput.ToString().Contains("BEFORE_DOCK", StringComparison.Ordinal));
+                    var review = Assert.IsType<WorktreeReviewSidebar>(((ContentControl)window.FindName("ReviewSidebarRegion")).Content);
+                    await window.OpenReviewDiffAsync(new ReviewFile("review.txt", null, ReviewGroup.Unstaged, ReviewStatus.Modified));
+                    var diffRegion = Assert.IsType<ContentControl>(window.FindName("MainTerminalRegion"));
+                    var diff = Assert.IsAssignableFrom<FrameworkElement>(diffRegion.Content);
+                    window.Width = window.MinWidth;
+                    window.Height = window.MinHeight;
+                    window.MoveDockPanel("navigation", PanelEdge.Bottom);
+                    window.UpdateLayout();
+                    Assert.Equal(Visibility.Visible, ((FrameworkElement)window.FindName("DockBottom")).Visibility);
+                    window.MoveDockPanel("review", PanelEdge.Bottom);
+                    window.UpdateLayout();
+                    var bottomHost = Assert.IsType<System.Windows.Controls.Primitives.UniformGrid>(window.FindName("DockBottom"));
+                    Assert.Equal(2, bottomHost.Children.Count);
+                    Assert.Equal(1, bottomHost.Rows);
+                    Assert.InRange(bottomHost.ActualHeight, 130, 230);
+                    var terminalArea = Assert.IsType<Grid>(window.FindName("TerminalGrid"));
+                    Assert.True(terminalArea.ActualHeight >= 320);
+                    Assert.Same(diff, diffRegion.Content);
+                    window.MoveDockPanel("review", PanelEdge.Right);
+                    window.MoveDockPanel("navigation", PanelEdge.Right);
+                    window.UpdateLayout();
+                    Assert.Equal(Visibility.Collapsed, ((FrameworkElement)window.FindName("DockBottom")).Visibility);
+                    var navigation = (FrameworkElement)window.FindName("WorktreeSidebar");
+                    var reviewBorder = (FrameworkElement)window.FindName("ReviewPanelBorder");
+                    Assert.True(navigation.ActualHeight <= window.ActualHeight);
+                    Assert.Same(navigation.Parent, reviewBorder.Parent);
+                    Assert.True(navigation.ActualHeight > 100);
+                    Assert.True(reviewBorder.ActualHeight > 100);
+                    window.FloatDockPanel("review");
+                    Assert.Same(first, window.PiTerminal);
+                    Assert.Same(second, window.CommandsTerminal);
+                    Assert.Equal(firstPid, first.ProcessId);
+                    Assert.Equal(secondPid, second.ProcessId);
+                    Assert.Same(review, ((ContentControl)window.FindName("ReviewSidebarRegion")).Content);
+                    var floatWindow = Assert.Single(window.OwnedWindows.OfType<Window>(), w => w.IsVisible);
+                    floatWindow.Close();
+                    await WaitUntilAsync(() => !floatWindow.IsVisible);
+                    Assert.Same(review, ((ContentControl)window.FindName("ReviewSidebarRegion")).Content);
+                    Assert.Equal(firstPid, first.ProcessId);
+                    Assert.Equal(secondPid, second.ProcessId);
+                    Assert.Same(diff, diffRegion.Content);
+                    Assert.False(review.IsDisposed);
+                    await first.Session.WriteInputAsync("echo AFTER_DOCK\r");
+                    await WaitUntilAsync(() => observedOutput.ToString().Contains("AFTER_DOCK", StringComparison.Ordinal));
+                }
+                finally
+                {
+                    var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    window.Closed += (_, _) => closed.TrySetResult();
+                    window.Close();
+                    await closed.Task.WaitAsync(TimeSpan.FromSeconds(7));
+                }
+            });
+        }
+        finally
+        {
+            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+                File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
+    public async Task Workspace_close_preserves_floats_and_last_closing_window_wins()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "gabCode layout ownership Ω", Guid.NewGuid().ToString("N"));
+        var repository = Path.Combine(root, "repo");
+        Directory.CreateDirectory(repository);
+        var descriptor = Path.Combine(root, "Dock.gabcode-workspace");
+        try
+        {
+            RunGit(repository, "init", "-b", "main");
+            RunGit(repository, "config", "user.email", "tests@gabcode.local");
+            RunGit(repository, "config", "user.name", "gabCode Tests");
+            RunGit(repository, "commit", "--allow-empty", "-m", "fixture");
+            await new WorkspaceFileStore().SaveNewAsync(descriptor,
+                new WorkspaceDocument(1, "Dock", new WorkspaceProject(repository, "main")), repository);
+            var descriptorBefore = File.ReadAllText(descriptor);
+
+            await RunOnStaAsync(async () =>
+            {
+                var store = new WorkspacePanelLayoutStore(Path.Combine(root, "panel-preferences"));
+                var confirmation = new TestDockCloseConfirmation();
+                MainWindow CreateWindow() => new(CreateCmdResolver(), confirmation,
+                    new LastWorkspacePreference(Path.Combine(root, "last-workspace.txt")),
+                    new WorkspaceSelectionPreference(Path.Combine(root, "selection.json")), store);
+                var first = CreateWindow();
+                var second = CreateWindow();
+                var firstClosed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var secondClosed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                first.Closed += (_, _) => firstClosed.TrySetResult();
+                second.Closed += (_, _) => secondClosed.TrySetResult();
+                try
+                {
+                    first.Show();
+                    Assert.True(await first.OpenWorkspaceAsync(descriptor));
+                    second.Show();
+                    Assert.True(await second.OpenWorkspaceAsync(descriptor));
+                    await WaitUntilAsync(() => first.ActiveTerminalCount == 2 && second.ActiveTerminalCount == 2);
+                    first.FloatDockPanel("navigation");
+                    second.MoveDockPanel("review", PanelEdge.Bottom);
+                    second.FloatDockPanel("review");
+                    Assert.Single(first.OwnedWindows.OfType<Window>(), w => w.IsVisible);
+                    var floating = Assert.Single(second.OwnedWindows.OfType<Window>(), w => w.IsVisible);
+
+                    // Test actual second-display HWND placement if this target exposes one.
+                    var displays = PanelWindowGeometry.WorkAreas();
+                    if (displays.Count > 1)
+                    {
+                        var extra = displays[1];
+                        var requested = new PanelLayout { Left = extra.Left + 30, Top = extra.Top + 30, Width = 300, Height = 320 };
+                        PanelWindowGeometry.Set(floating, requested);
+                        var observed = new PanelLayout();
+                        PanelWindowGeometry.Capture(floating, observed);
+                        Assert.InRange(observed.Left, extra.Left, extra.Left + extra.Width - 150);
+                        Assert.InRange(observed.Top, extra.Top, extra.Top + extra.Height - 150);
+                    }
+
+                    confirmation.Cancel = true;
+                    first.Close();
+                    Assert.True(first.IsVisible);
+                    Assert.Equal(2, first.ActiveTerminalCount);
+                    Assert.Single(first.OwnedWindows.OfType<Window>(), w => w.IsVisible);
+                    Assert.False(store.Read(descriptor).Navigation.IsFloating);
+
+                    confirmation.Cancel = false;
+                    first.Close();
+                    await firstClosed.Task.WaitAsync(TimeSpan.FromSeconds(6));
+                    Assert.True(store.Read(descriptor).Navigation.IsFloating);
+                    Assert.True(floating.IsVisible);
+                    second.Close();
+                    await secondClosed.Task.WaitAsync(TimeSpan.FromSeconds(6));
+                    var restored = store.Read(descriptor);
+                    Assert.False(restored.Navigation.IsFloating);
+                    Assert.True(restored.Review.IsFloating);
+                    Assert.Equal(PanelEdge.Bottom, restored.Review.LastDock);
+                    Assert.False(floating.IsVisible);
+                    Assert.Equal(descriptorBefore, File.ReadAllText(descriptor));
+                }
+                finally
+                {
+                    confirmation.Cancel = false;
+                    if (first.IsVisible) { first.Close(); await firstClosed.Task.WaitAsync(TimeSpan.FromSeconds(6)); }
+                    if (second.IsVisible) { second.Close(); await secondClosed.Task.WaitAsync(TimeSpan.FromSeconds(6)); }
+                }
+            });
+        }
+        finally
+        {
+            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+                File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+            Directory.Delete(root, true);
+        }
+    }
+
+    private sealed class TestDockCloseConfirmation : ITerminalExitConfirmationService
+    {
+        internal bool Cancel { get; set; }
+        public TerminalExitDecision Confirm(Window owner, int activeTerminalCount) =>
+            Cancel ? TerminalExitDecision.Cancel : TerminalExitDecision.CloseAndStopTerminals;
+    }
+
     private static IReadOnlyList<ListBoxItem> WorktreeItems(ListBox list) =>
         list.Items.OfType<ListBoxItem>().Where(item => item.Tag is WorktreeNavigationEntry).ToArray();
 

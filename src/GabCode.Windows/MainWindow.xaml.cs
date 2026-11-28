@@ -84,17 +84,19 @@ public partial class MainWindow : Window
 
     // Explicit preference injection keeps isolated workflow tests away from the real user profile.
     internal MainWindow(TerminalProfileResolver profileResolver, ITerminalExitConfirmationService exitConfirmation,
-        LastWorkspacePreference lastWorkspacePreference, WorkspaceSelectionPreference selectionPreference)
+        LastWorkspacePreference lastWorkspacePreference, WorkspaceSelectionPreference selectionPreference, WorkspacePanelLayoutStore? dockStore = null)
         : this(null, profileResolver, exitConfirmation, isProjectInitialization: true, null,
-            lastWorkspacePreference, selectionPreference)
+            lastWorkspacePreference, selectionPreference, dockStore)
     {
     }
 
     private MainWindow(ProjectContext? project, TerminalProfileResolver profileResolver, ITerminalExitConfirmationService exitConfirmation,
         bool isProjectInitialization, IGabCodeInstanceLauncher? instanceLauncher = null,
-        LastWorkspacePreference? lastWorkspacePreference = null, WorkspaceSelectionPreference? selectionPreference = null)
+        LastWorkspacePreference? lastWorkspacePreference = null, WorkspaceSelectionPreference? selectionPreference = null,
+        WorkspacePanelLayoutStore? dockStore = null)
     {
         this.project = project;
+        this.dockStore = dockStore ?? new WorkspacePanelLayoutStore();
         this.selectionPreference = selectionPreference ?? new WorkspaceSelectionPreference();
         this.lastWorkspacePreference = lastWorkspacePreference ?? new LastWorkspacePreference();
         projectLoader = new WorkspaceProjectLoader(selectionPreference: this.selectionPreference);
@@ -106,6 +108,7 @@ public partial class MainWindow : Window
         InputBindings.Add(new KeyBinding(RefreshWorktreesCommand, Key.F5, ModifierKeys.None) { CommandTarget = this });
         CommandBindings.Add(new CommandBinding(RefreshWorktreesCommand, RefreshWorktreesCommand_Executed, RefreshWorktreesCommand_CanExecute));
         Closing += MainWindow_Closing;
+        PreviewKeyDown += DockDrag_PreviewKeyDown;
         Activated += (_, _) => TryApplyOpeningFocus();
         Deactivated += (_, _) => openingFocusTarget = null;
         PreviewGotKeyboardFocus += (_, args) =>
@@ -169,6 +172,7 @@ public partial class MainWindow : Window
         WorktreeFailureSurface.Visibility = Visibility.Collapsed;
         EmptyProjectSurface.Visibility = Visibility.Collapsed;
         TerminalWorkspace.Visibility = Visibility.Visible;
+        EnsureDockHosts();
         SwapTerminalsButton.IsEnabled = true;
         CreateTerminalWorkspace();
         SyncReviewSidebar();
@@ -278,6 +282,7 @@ public partial class MainWindow : Window
             }
             ActivateProject(nextProject);
             activeWorkspacePath = Path.GetFullPath(workspacePath);
+            RestoreDockLayout();
             _ = UpdateWorktreeReferencesAsync();
             await lastWorkspacePreference.WriteAsync(activeWorkspacePath);
             if (nextProject.UsedPrimaryFallback)
@@ -387,7 +392,12 @@ public partial class MainWindow : Window
         try
         {
             var created = await projectCreator.CreateAsync(saveDialog.FileName, nameDialog.WorkspaceName, projectRoot, branchDialog.Branch, ProjectWindowRouting.ShouldLaunchNewWindow(project is not null));
-            if (project is null) ActivateProject(await projectLoader.LoadAsync(saveDialog.FileName));
+            if (project is null)
+            {
+                ActivateProject(await projectLoader.LoadAsync(saveDialog.FileName));
+                activeWorkspacePath = Path.GetFullPath(saveDialog.FileName);
+                RestoreDockLayout();
+            }
         }
         catch (Exception exception)
         {
@@ -1413,10 +1423,27 @@ public partial class MainWindow : Window
         catch (Exception exception) { RefreshStatusText.Text = $"Could not remember the selected worktree: {exception.Message}"; }
     }
 
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (e.Cancel) return;
+        ownerClosing = true;
+        CancelDockDrag();
+        foreach (var (id, window) in floatingPanels)
+            PanelWindowGeometry.Capture(window, id == "navigation" ? dockLayout.Navigation : dockLayout.Review);
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         stashWindowLifetime.Cancel();
         stashWindowLifetime.Dispose();
+        ownerClosing = true;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DockDisplaySettingsChanged;
+        if (activeWorkspacePath is not null)
+        {
+            try { dockStore.Write(activeWorkspacePath, dockLayout); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException) { System.Diagnostics.Trace.TraceWarning("Could not save dock layout: {0}", error.Message); }
+        }
         reviewSidebar?.Dispose();
         CloseReviewDiff(restoreFocus: false);
         base.OnClosed(e);
