@@ -68,7 +68,11 @@ public partial class MainWindow
         if (e.Key != Key.Escape) return;
         if (draggingPanel is not null) CancelDockDrag();
         else if (revealedPanel is { } id && e.OriginalSource is DependencyObject source && IsDockFocus(id, source))
+        {
+            // A native splitter with capture must handle Escape itself to cancel its drag.
+            if (DockHost(DockState(id).Edge) is StackedDockHost stack && stack.Divider.IsDragging) return;
             DismissDockPanel(id);
+        }
         else return;
         e.Handled = true;
     }
@@ -123,8 +127,12 @@ public partial class MainWindow
         if (DockHost(PanelEdge.Left) is not null) return;
         TerminalWorkspace.Children.Remove(WorktreeSidebar);
         TerminalWorkspace.Children.Remove(ReviewPanelBorder);
-        var left = new UniformGrid { Name = "DockLeft", Columns = 1, ClipToBounds = true };
-        var right = new UniformGrid { Name = "DockRight", Columns = 1, ClipToBounds = true };
+        var left = new StackedDockHost("DockLeft", "LeftStackSplitter");
+        var right = new StackedDockHost("DockRight", "RightStackSplitter");
+        left.NavigationRatioChanged += ratio => dockLayout.LeftStackRatio = ratio;
+        right.NavigationRatioChanged += ratio => dockLayout.RightStackRatio = ratio;
+        RegisterName(left.Divider.Name, left.Divider);
+        RegisterName(right.Divider.Name, right.Divider);
         var bottom = new System.Windows.Controls.Primitives.UniformGrid { Name = "DockBottom", Rows = 1, VerticalAlignment = VerticalAlignment.Bottom, Height = 230, Visibility = Visibility.Collapsed };
         RegisterName(left.Name, left); RegisterName(right.Name, right); RegisterName(bottom.Name, bottom);
         TerminalWorkspace.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -205,7 +213,7 @@ public partial class MainWindow
     private void ResizeDockEdge(PanelEdge edge, double depth, string? target = null)
     {
         if (edge == PanelEdge.Bottom) depth = Math.Clamp(depth, 130, 430);
-        else if (DockHost(edge)!.Children.OfType<UIElement>().Any(view => view.Visibility == Visibility.Visible))
+        else if (HasVisibleDockPanel(edge))
         {
             var (available, left, right) = dockSideAllocation;
             var isLeft = edge == PanelEdge.Left;
@@ -225,9 +233,11 @@ public partial class MainWindow
         }
     }
 
+    private bool HasVisibleDockPanel(PanelEdge edge) => PanelIds.Any(id => DockState(id) is { IsFloating: false } state &&
+        state.Edge == edge && DockView(id).Visibility == Visibility.Visible);
+
     private void UpdateDockHostVisibility()
     {
-        bool HasVisible(PanelEdge edge) => DockHost(edge)!.Children.OfType<UIElement>().Any(panel => panel.Visibility == Visibility.Visible);
         double Desired(PanelEdge edge, double min, double max)
         {
             var panels = PanelIds.Where(id => DockState(id) is { IsFloating: false } p && p.Edge == edge && DockView(id).Visibility == Visibility.Visible);
@@ -235,7 +245,7 @@ public partial class MainWindow
         }
         double Rail(PanelEdge edge) => dockRails[edge].Visibility == Visibility.Visible ? EdgeTabWidth : 0;
 
-        var hasBottom = HasVisible(PanelEdge.Bottom);
+        var hasBottom = HasVisibleDockPanel(PanelEdge.Bottom);
         var bottom = DockHost(PanelEdge.Bottom)!;
         bottom.Visibility = hasBottom ? Visibility.Visible : Visibility.Collapsed;
         DockMainTerminalRow.MinHeight = hasBottom ? 175 : 250;
@@ -245,8 +255,8 @@ public partial class MainWindow
 
         var leftRail = Rail(PanelEdge.Left);
         var rightRail = Rail(PanelEdge.Right);
-        var leftVisible = HasVisible(PanelEdge.Left);
-        var rightVisible = HasVisible(PanelEdge.Right);
+        var leftVisible = HasVisibleDockPanel(PanelEdge.Left);
+        var rightVisible = HasVisibleDockPanel(PanelEdge.Right);
         var leftSplitter = leftVisible ? LeftDockSplitter.Width : 0;
         var rightSplitter = rightVisible ? RightDockSplitter.Width : 0;
         var columns = TerminalWorkspace.ColumnDefinitions;

@@ -25,6 +25,10 @@ internal sealed class WorkspacePanelLayout
 {
     public PanelLayout Navigation { get; set; } = new() { Edge = PanelEdge.Left, LastDock = PanelEdge.Left };
     public PanelLayout Review { get; set; } = new() { Edge = PanelEdge.Right, LastDock = PanelEdge.Right, Size = 290 };
+    // Optional for preference files written before stacked panels were resizable.
+    public double LeftStackRatio { get; set; } = 0.5;
+    public double RightStackRatio { get; set; } = 0.5;
+
     internal static WorkspacePanelLayout Default() => new();
     private PanelLayout Panel(string id) => id switch { "navigation" => Navigation, "review" => Review, _ => throw new ArgumentException("Unknown panel ID.", nameof(id)) };
     internal void Move(string id, PanelEdge edge)
@@ -37,8 +41,16 @@ internal sealed class WorkspacePanelLayout
     internal void Float(string id) { var panel = Panel(id); if (!panel.IsFloating) panel.LastDock = panel.Edge; panel.IsFloating = true; }
     internal void SetPinned(string id, bool pinned) => Panel(id).IsPinned = pinned;
     internal void Redock(string id) { var panel = Panel(id); panel.Edge = panel.LastDock; panel.IsFloating = false; }
-    internal void Reset() { Navigation = Default().Navigation; Review = Default().Review; }
-    internal bool IsValid() => Navigation is not null && Review is not null && Navigation.IsValid() && Review.IsValid();
+    internal void Reset()
+    {
+        var defaults = Default();
+        Navigation = defaults.Navigation;
+        Review = defaults.Review;
+        LeftStackRatio = defaults.LeftStackRatio;
+        RightStackRatio = defaults.RightStackRatio;
+    }
+    internal bool IsValid() => Navigation is not null && Review is not null && Navigation.IsValid() && Review.IsValid() &&
+        LeftStackRatio is >= 0 and <= 1 && RightStackRatio is >= 0 and <= 1;
     internal void RecoverFloating(IReadOnlyList<(double Left, double Top, double Width, double Height)> displays)
     {
         ArgumentNullException.ThrowIfNull(displays);

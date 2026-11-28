@@ -83,6 +83,8 @@ public partial class MainWindow
     {
         var view = DockView(id);
         var tab = dockTabs[id];
+        if (element is not null && DockHost(DockState(id).Edge) is StackedDockHost stack && stack.OwnsDivider(element))
+            return true;
         while (element is not null)
         {
             if (ReferenceEquals(element, view) || ReferenceEquals(element, tab)) return true;
@@ -175,6 +177,8 @@ public partial class MainWindow
         }
         foreach (var rail in dockRails.Values)
             rail.Visibility = rail.Children.OfType<Button>().Any(tab => tab.Visibility == Visibility.Visible) ? Visibility.Visible : Visibility.Collapsed;
+        ((StackedDockHost)DockHost(PanelEdge.Left)!).ArrangePanels(WorktreeSidebar, dockLayout.LeftStackRatio);
+        ((StackedDockHost)DockHost(PanelEdge.Right)!).ArrangePanels(WorktreeSidebar, dockLayout.RightStackRatio);
         UpdateDockHostVisibility();
     }
 
