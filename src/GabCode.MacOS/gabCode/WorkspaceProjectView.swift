@@ -288,15 +288,21 @@ struct WorkspaceProjectView: View {
                 let allocated = WorkspaceWindowLayout.sideColumnWidths(leftRequested: size, rightRequested: max(0, otherWidth - (otherVisible ? 6 : 0)), leftMinimum: minOwn, rightMinimum: otherMin, availableWidth: availableWidth)
                 let actual = allocated.left
                 let maximum = WorkspaceWindowLayout.sideColumnWidth(requested: .greatestFiniteMagnitude, ownMinimum: minOwn, otherWidth: allocated.right + (otherVisible ? 6 : 0), availableWidth: availableWidth - 6)
+                let resizeWidth: (DockPanelID, CGFloat) -> Void = { panel, delta in
+                    docking.resize(panel, by: delta, renderedWidth: actual, maximum: maximum, oppositeWidth: otherVisible ? allocated.right : nil)
+                }
                 HStack(spacing: 0) {
                     if edge == .right && visible { sideDivider(edge, width: actual, minimum: minOwn, maximum: maximum, opposite: otherVisible ? allocated.right : 0) }
-                    VStack(spacing: 1) {
-                        ForEach(panels, id: \.self) { panel in
-                            dockedPanelOrTab(panel) { delta in
-                                docking.resize(panel, by: delta, renderedWidth: actual, maximum: maximum, oppositeWidth: otherVisible ? allocated.right : nil)
+                    if panels.count == 2 {
+                        sideStack(top: panels[0], bottom: panels[1], resizeWidth: resizeWidth)
+                            .frame(width: visible ? actual : 150).clipped()
+                    } else {
+                        VStack(spacing: 1) {
+                            ForEach(panels, id: \.self) { panel in
+                                dockedPanelOrTab(panel, resize: { resizeWidth(panel, $0) })
                             }
-                        }
-                    }.frame(width: visible ? actual : 150).clipped()
+                        }.frame(width: visible ? actual : 150).clipped()
+                    }
                     if edge == .left && visible { sideDivider(edge, width: actual, minimum: minOwn, maximum: maximum, opposite: otherVisible ? allocated.right : 0) }
                 }
             }
@@ -309,14 +315,41 @@ struct WorkspaceProjectView: View {
             .background(Color(nsColor: .separatorColor).opacity(0.15))
     }
 
+    private func sideStack(top: DockPanelID, bottom: DockPanelID, resizeWidth: @escaping (DockPanelID, CGFloat) -> Void) -> some View {
+        GeometryReader { geometry in
+            let topVisible = docking.isPanelVisible(top)
+            let bottomVisible = docking.isPanelVisible(bottom)
+            let both = topVisible && bottomVisible
+            let dividerHeight: CGFloat = 6
+            let available = max(0, geometry.size.height - (both ? dividerHeight : 0))
+            let minimum = min(120, available / 2)
+            let tab = min(28, available / 2)
+            let upper = both ? min(available - minimum, max(minimum, available * CGFloat(docking.layout.stackRatio ?? 0.5))) : (topVisible ? available - tab : tab)
+            let lower = both || bottomVisible ? available - upper : tab
+            let adjust: ((CGFloat) -> Void)? = both && available > minimum * 2 ? { delta in
+                docking.resizeStack(to: min(available - minimum, max(minimum, upper + delta)) / available)
+            } : nil
+            VStack(spacing: 0) {
+                dockedPanelOrTab(top, resize: { resizeWidth(top, $0) }, adjustStackHeight: adjust).frame(height: upper).clipped()
+                if both {
+                    DockStackDivider(manager: docking, height: available, upper: upper, minimum: minimum)
+                        .frame(height: dividerHeight)
+                }
+                dockedPanelOrTab(bottom, resize: { resizeWidth(bottom, $0) }, adjustStackHeight: adjust).frame(height: lower).clipped()
+            }
+        }
+    }
+
     @ViewBuilder
-    private func dockedPanelOrTab(_ panel: DockPanelID, resize: ((CGFloat) -> Void)? = nil) -> some View {
+    private func dockedPanelOrTab(_ panel: DockPanelID, resize: ((CGFloat) -> Void)? = nil, adjustStackHeight: ((CGFloat) -> Void)? = nil) -> some View {
         if docking.state(panel).pinned {
-            dockPanel(panel, resize: resize)
+            dockPanel(panel, resize: resize, adjustStackHeight: adjustStackHeight)
         } else {
             VStack(spacing: 0) {
                 DockEdgeControl(manager: docking, panel: panel).frame(height: 28)
-                if docking.isPanelVisible(panel) { dockPanel(panel, resize: resize) }
+                if docking.isPanelVisible(panel) {
+                    dockPanel(panel, resize: resize, adjustStackHeight: adjustStackHeight)
+                }
             }
         }
     }
@@ -327,7 +360,7 @@ struct WorkspaceProjectView: View {
         }
     }
 
-    private func dockPanel(_ panel: DockPanelID, floating: Bool = false, resize: ((CGFloat) -> Void)? = nil) -> some View {
+    private func dockPanel(_ panel: DockPanelID, floating: Bool = false, resize: ((CGFloat) -> Void)? = nil, adjustStackHeight: ((CGFloat) -> Void)? = nil) -> some View {
         DockRetainedPanel(manager: docking, panel: panel, content: AnyView(
             VStack(spacing: 0) {
                 HStack(spacing: 4) {
@@ -353,6 +386,11 @@ struct WorkspaceProjectView: View {
                             }
                         }
                         Divider()
+                        if let adjustStackHeight {
+                            let direction: CGFloat = panel == .navigation ? 1 : -1
+                            Button("Increase Panel Height") { adjustStackHeight(24 * direction) }
+                            Button("Decrease Panel Height") { adjustStackHeight(-24 * direction) }
+                        }
                         Button("Increase Size") { if let resize { resize(24) } else { docking.resize(panel, by: 24) } }
                         Button("Decrease Size") { if let resize { resize(-24) } else { docking.resize(panel, by: -24) } }
                         Button("Reset Layout") { docking.resetLayout() }

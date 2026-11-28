@@ -596,6 +596,41 @@ final class gabCodeUITests: XCTestCase {
     }
 
     @MainActor
+    func testDraggingStackDividerResizesPanels() throws {
+        let fixture = try makeWorkspaceFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        app.launchArguments.append(fixture.descriptor.path)
+        app.launch()
+        let menu = app.menuButtons["review-dock-menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 12))
+        menu.click(); app.menuItems["Dock Left"].click()
+        let divider = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Resize stacked panels")).firstMatch
+        XCTAssertTrue(divider.waitForExistence(timeout: 5))
+        let before = divider.frame.midY
+        let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.click(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 80)))
+        XCTAssertGreaterThan(divider.frame.midY, before + 40)
+        let moved = divider.frame.midY
+        let topMenu = app.menuButtons["navigation-dock-menu"]
+        topMenu.click(); app.menuItems["Increase Panel Height"].click()
+        XCTAssertGreaterThan(divider.frame.midY, moved + 10)
+        let saved = divider.frame.midY
+        topMenu.click(); app.menuItems["Unpin"].click()
+        let tab = app.buttons["Reveal Worktrees"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 5))
+        XCTAssertFalse(divider.exists)
+        tab.click()
+        XCTAssertTrue(divider.waitForExistence(timeout: 5))
+        XCTAssertEqual(divider.frame.midY, saved, accuracy: 3)
+        let revealedStart = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        revealedStart.click(forDuration: 0.2, thenDragTo: revealedStart.withOffset(CGVector(dx: 0, dy: -60)))
+        XCTAssertTrue(divider.exists, "Dragging the divider must not dismiss a revealed panel")
+        XCTAssertLessThan(divider.frame.midY, saved - 40)
+        XCTAssertTrue(app.buttons["refresh-change-review"].exists)
+        XCTAssertEqual(app.staticTexts["terminal-directory-path"].value as? String, fixture.primary.path)
+    }
+
+    @MainActor
     func testAutoHideRevealPinAndResetRemainAccessible() throws {
         let fixture = try makeWorkspaceFixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
