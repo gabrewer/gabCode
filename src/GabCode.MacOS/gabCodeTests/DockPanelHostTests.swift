@@ -100,6 +100,59 @@ final class DockPanelHostTests: XCTestCase {
         XCTAssertTrue(host.isPanelVisible(.navigation))
     }
 
+    func testDraggingDividerMovesWidthWithRealAppKitEvents() throws {
+        let suite = "pointer-side-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let owner = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1600, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        owner.isReleasedWhenClosed = false
+        defer { owner.close() }
+        let manager = DockPanelHost()
+        manager.configure(owner: owner, workspace: URL(fileURLWithPath: "/tmp/pointer.gabcode-workspace"), defaults: defaults)
+        let view = DockSideDivider.Capture(frame: NSRect(x: 240, y: 0, width: 6, height: 400))
+        view.manager = manager; view.edge = .left; view.width = 240; view.minimum = 190; view.maximum = 700
+        owner.contentView?.addSubview(view)
+        func event(_ type: NSEvent.EventType, x: CGFloat) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 100), modifierFlags: [], timestamp: 0, windowNumber: owner.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        view.mouseDown(with: try event(.leftMouseDown, x: 243))
+        view.mouseDragged(with: try event(.leftMouseDragged, x: 323))
+        XCTAssertEqual(manager.state(.navigation).size, 320, accuracy: 0.1)
+    }
+
+    func testSideSizingDoesNotChangeBottomSizing() {
+        let owner = NSWindow(); owner.isReleasedWhenClosed = false
+        defer { owner.close() }
+        let host = DockPanelHost()
+        host.configure(owner: owner, workspace: URL(fileURLWithPath: "/tmp/bottom-size-\(UUID()).gabcode-workspace"), defaults: .standard)
+        let bottomSize = host.state(.navigation).bottomSize
+        host.resizeSide(.left, to: 700)
+        host.dock(.navigation, edge: .bottom)
+        XCTAssertEqual(host.state(.navigation).bottomSize, bottomSize)
+    }
+
+    func testSideResizeIsContinuousSharedAndPersisted() throws {
+        let suite = "side-resize-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let owner = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 2000, height: 800), styleMask: [.titled], backing: .buffered, defer: false)
+        owner.isReleasedWhenClosed = false
+        defer { owner.close() }
+        let workspace = URL(fileURLWithPath: "/tmp/side-sizing.gabcode-workspace")
+        let host = DockPanelHost()
+        host.configure(owner: owner, workspace: workspace, defaults: defaults)
+        host.dock(.review, edge: .left)
+        host.resizeSide(.left, to: 723.5)
+        XCTAssertEqual(host.state(.navigation).size, 723.5)
+        XCTAssertEqual(host.state(.review).size, 723.5)
+        host.ownerClosed()
+        let stored = DockPanelLayoutStore(defaults: defaults).load(workspace: workspace, screens: [])
+        XCTAssertEqual(stored.navigation.size, 723.5)
+        XCTAssertEqual(stored.review.size, 723.5)
+        var reset = stored; reset.reset()
+        XCTAssertEqual(reset, .defaultLayout)
+    }
+
     func testCancelAndSharedEdgeMovesDoNotMutateOtherPanel() {
         let owner = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
         owner.isReleasedWhenClosed = false
