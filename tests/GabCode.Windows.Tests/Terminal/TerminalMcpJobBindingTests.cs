@@ -1,0 +1,50 @@
+using System.IO;
+using GabCode.Windows.Terminal.Conpty;
+
+namespace GabCode.Windows.Tests.Terminal;
+
+public sealed class TerminalMcpJobBindingTests
+{
+    [Fact]
+    public async Task Real_conpty_job_binds_child_to_launch_scope_and_rejects_wrong_or_expired_scope()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "gabCode MCP job Ω " + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var workspace = Path.Combine(root, "project.gabcode-workspace");
+            var a = Path.Combine(root, "worktree A");
+            var b = Path.Combine(root, "worktree B");
+            Directory.CreateDirectory(a);
+            Directory.CreateDirectory(b);
+            await using var first = Shell(workspace, a);
+            await using var second = Shell(workspace, b);
+            var output = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            first.TerminalOutput += (_, e) => { if (e.Data.Contains("BINDING_PROBE=", StringComparison.Ordinal)) output.TrySetResult(e.Data); };
+            await Task.WhenAll(first.StartAsync(), second.StartAsync());
+            var aInfo = first.McpBinding!;
+            var bInfo = second.McpBinding!;
+            Assert.True(TerminalMcpJobBinding.VerifyDescriptor(aInfo.Descriptor, first.ProcessId!.Value));
+            Assert.False(TerminalMcpJobBinding.VerifyDescriptor(bInfo.Descriptor, first.ProcessId.Value));
+            var descriptorJson = System.Text.Json.Nodes.JsonNode.Parse(Convert.FromBase64String(aInfo.Descriptor))!;
+            descriptorJson["Scope"]!["Worktree"] = b;
+            var forged = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(descriptorJson.ToJsonString()));
+            Assert.False(TerminalMcpJobBinding.VerifyDescriptor(forged, first.ProcessId.Value));
+            Assert.False(TerminalMcpJobBinding.VerifyDescriptor(aInfo.Descriptor, Environment.ProcessId));
+            Assert.True(aInfo.IsProcessBound(first.ProcessId!.Value));
+            Assert.False(bInfo.IsProcessBound(first.ProcessId.Value));
+            Assert.False(aInfo.IsProcessBound(Environment.ProcessId));
+            await first.WriteInputAsync("echo BINDING_PROBE=%GABCODE_MCP_BINDING%\r");
+            Assert.Contains(aInfo.Descriptor, await output.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+            await first.CloseAsync();
+            Assert.False(aInfo.IsProcessBound(Environment.ProcessId));
+            Assert.False(aInfo.IsLive);
+            Assert.False(TerminalMcpJobBinding.VerifyDescriptor(aInfo.Descriptor, first.ProcessId ?? -1));
+            Assert.True(bInfo.IsLive);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    private static ConptyTerminalConnection Shell(string workspace, string worktree) => new(new TerminalProcessOptions(
+        Environment.GetEnvironmentVariable("ComSpec")!, "/d /q", worktree, TimeSpan.FromSeconds(2), workspacePath: workspace));
+}

@@ -219,7 +219,7 @@ public partial class MainWindow : Window
     {
         openingFocusTarget = null;
         ClosedWorkspaceSurface.Visibility = Visibility.Collapsed;
-        var pair = (terminalRegistry ??= new WorktreeTerminalRegistry(profileResolver.Resolve, () => terminalFontPreference.EffectiveSelection)).GetOrCreate(project!.ProjectFolder);
+        var pair = (terminalRegistry ??= new WorktreeTerminalRegistry(profileResolver.Resolve, () => terminalFontPreference.EffectiveSelection, activeWorkspacePath)).GetOrCreate(project!.ProjectFolder);
         var newlyOpened = !pair.First.HasStarted && !pair.Second.HasStarted;
         ObserveTerminalPair(pair);
         MarkTerminalPairOwned(pair);
@@ -280,8 +280,8 @@ public partial class MainWindow : Window
                 instanceLauncher.Launch(Path.GetFullPath(workspacePath));
                 return true;
             }
-            ActivateProject(nextProject);
             activeWorkspacePath = Path.GetFullPath(workspacePath);
+            ActivateProject(nextProject);
             RestoreDockLayout();
             _ = UpdateWorktreeReferencesAsync();
             await lastWorkspacePreference.WriteAsync(activeWorkspacePath);
@@ -394,8 +394,9 @@ public partial class MainWindow : Window
             var created = await projectCreator.CreateAsync(saveDialog.FileName, nameDialog.WorkspaceName, projectRoot, branchDialog.Branch, ProjectWindowRouting.ShouldLaunchNewWindow(project is not null));
             if (project is null)
             {
-                ActivateProject(await projectLoader.LoadAsync(saveDialog.FileName));
+                var loadedProject = await projectLoader.LoadAsync(saveDialog.FileName);
                 activeWorkspacePath = Path.GetFullPath(saveDialog.FileName);
+                ActivateProject(loadedProject);
                 RestoreDockLayout();
             }
         }

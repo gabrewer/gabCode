@@ -9,11 +9,11 @@ namespace GabCode.Windows.Terminal.Hosting;
 
 internal sealed class WorktreeTerminalPair
 {
-    internal WorktreeTerminalPair(string path, Func<TerminalProfileResolution> resolveProfile, Func<TerminalFontSelection>? resolveFont = null)
+    internal WorktreeTerminalPair(string path, Func<TerminalProfileResolution> resolveProfile, Func<TerminalFontSelection>? resolveFont = null, string? workspacePath = null)
     {
         Path = WorktreePath.Normalize(path);
-        First = new TerminalSessionView(TerminalSessionKind.First, Path, resolveProfile, resolveFont);
-        Second = new TerminalSessionView(TerminalSessionKind.Second, Path, resolveProfile, resolveFont);
+        First = new TerminalSessionView(TerminalSessionKind.First, Path, resolveProfile, resolveFont, workspacePath);
+        Second = new TerminalSessionView(TerminalSessionKind.Second, Path, resolveProfile, resolveFont, workspacePath);
         First.SessionChanged += TerminalSessionChanged;
         Second.SessionChanged += TerminalSessionChanged;
     }
@@ -49,11 +49,13 @@ internal sealed class WorktreeTerminalRegistry
     private readonly Dictionary<string, WorktreeTerminalPair> pairs = new(WorktreePath.Comparer);
     private readonly Func<TerminalProfileResolution> resolveProfile;
     private readonly Func<TerminalFontSelection>? resolveFont;
+    private readonly string? workspacePath;
 
-    internal WorktreeTerminalRegistry(Func<TerminalProfileResolution> resolveProfile, Func<TerminalFontSelection>? resolveFont = null)
+    internal WorktreeTerminalRegistry(Func<TerminalProfileResolution> resolveProfile, Func<TerminalFontSelection>? resolveFont = null, string? workspacePath = null)
     {
         this.resolveProfile = resolveProfile ?? throw new ArgumentNullException(nameof(resolveProfile));
         this.resolveFont = resolveFont;
+        this.workspacePath = workspacePath;
     }
 
     internal IEnumerable<WorktreeTerminalPair> Pairs => pairs.Values;
@@ -63,7 +65,7 @@ internal sealed class WorktreeTerminalRegistry
         var path = WorktreePath.Normalize(worktreePath);
         if (!pairs.TryGetValue(path, out var pair))
         {
-            pair = new WorktreeTerminalPair(path, resolveProfile, resolveFont);
+            pair = new WorktreeTerminalPair(path, resolveProfile, resolveFont, workspacePath);
             pairs.Add(path, pair);
         }
         return pair;

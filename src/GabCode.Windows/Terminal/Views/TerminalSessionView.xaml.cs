@@ -13,6 +13,7 @@ internal partial class TerminalSessionView : UserControl, IAsyncDisposable
 {
     private readonly TerminalSessionKind kind;
     private readonly string workingDirectory;
+    private readonly string? workspacePath;
     private readonly Func<TerminalProfileResolution> resolveProfile;
     private readonly Func<TerminalFontSelection> resolveFont;
     private TerminalHostedSession? session;
@@ -25,10 +26,12 @@ internal partial class TerminalSessionView : UserControl, IAsyncDisposable
         TerminalSessionKind kind,
         string workingDirectory,
         Func<TerminalProfileResolution> resolveProfile,
-        Func<TerminalFontSelection>? resolveFont = null)
+        Func<TerminalFontSelection>? resolveFont = null,
+        string? workspacePath = null)
     {
         this.kind = kind;
         this.workingDirectory = workingDirectory;
+        this.workspacePath = workspacePath;
         this.resolveProfile = resolveProfile ?? throw new ArgumentNullException(nameof(resolveProfile));
         this.resolveFont = resolveFont ?? (() => TerminalFontSelection.Default);
         InitializeComponent();
@@ -178,7 +181,7 @@ internal partial class TerminalSessionView : UserControl, IAsyncDisposable
         {
             var profile = resolveProfile();
             SetProfileStatus(profile.StatusMessage);
-            session = new TerminalHostedSession(kind, workingDirectory, profile, resolveFont());
+            session = new TerminalHostedSession(kind, workingDirectory, profile, resolveFont(), workspacePath);
             session.StateChanged += Session_StateChanged;
             TerminalSurfaceHost.Content = session.Control;
             await session.StartAsync();

@@ -13,7 +13,8 @@ internal sealed class TerminalProcessOptions
         string arguments,
         string workingDirectory,
         TimeSpan gracefulShutdownTimeout,
-        IReadOnlyDictionary<string, string?>? environmentOverrides = null)
+        IReadOnlyDictionary<string, string?>? environmentOverrides = null,
+        string? workspacePath = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(executablePath);
         ArgumentNullException.ThrowIfNull(arguments);
@@ -23,6 +24,9 @@ internal sealed class TerminalProcessOptions
             throw new ArgumentOutOfRangeException(nameof(gracefulShutdownTimeout));
         }
 
+        WorkspacePath = workspacePath is null ? null : Path.GetFullPath(workspacePath);
+        var git = WorkspacePath is null ? string.Empty : ResolveExecutablePath("git.exe");
+        McpGitPath = Path.IsPathFullyQualified(git) ? git : string.Empty;
         ExecutablePath = ResolveExecutablePath(executablePath);
         Arguments = arguments;
         WorkingDirectory = Path.GetFullPath(workingDirectory);
@@ -30,6 +34,9 @@ internal sealed class TerminalProcessOptions
         EnvironmentVariables = CaptureEnvironment(environmentOverrides);
         EnvironmentBlock = BuildEnvironmentBlock(EnvironmentVariables);
     }
+
+    internal string? WorkspacePath { get; }
+    internal string McpGitPath { get; }
 
     public string ExecutablePath { get; }
 
@@ -71,7 +78,14 @@ internal sealed class TerminalProcessOptions
             }
         }
 
+        environment.Remove(TerminalMcpJobBinding.Variable);
         return new ReadOnlyDictionary<string, string>(environment);
+    }
+
+    internal string EnvironmentBlockWith(string name, string value)
+    {
+        var values = new Dictionary<string, string>(EnvironmentVariables, StringComparer.OrdinalIgnoreCase) { [name] = value };
+        return BuildEnvironmentBlock(values);
     }
 
     private static string BuildEnvironmentBlock(IReadOnlyDictionary<string, string> environment)
