@@ -12,11 +12,11 @@ Read the authoritative sprint record and the task-named files before changing co
 ## Workflow routing
 
 - Route product discovery, feature shaping, and planning through `/pm-agent`.
-- Route sprint execution through `/team-lead`; invoking that front door for a sprint approves and starts its recorded plan.
+- Route sprint execution through Team Lead. Use `/sprint <issue-number>` for managed continuation and isolated workers, or `/team-lead <sprint>` for in-session execution. Either explicitly approves the identified plan; neither authorizes PR publication.
 - Do not ask for a second plan-approval confirmation after `/team-lead` starts. Stop only for a missing/materially ambiguous plan or another canonical safety boundary.
 - Do not collapse, imitate, or bypass those front doors from the default session.
 - Testing, building, adversarial review, review, and committing are internal worker phases rather than separate user-facing workflows.
-- `/pull-request [issue-or-pr-number]` is the approved bounded utility for publishing the current committed feature branch and posting a full PR review through internal workers. It preserves uncommitted work, does not implement fixes or commit changes, and leaves remediation with `/team-lead`.
+- `/pull-request [issue-or-pr-number]` publishes the current committed feature branch only with no argument or an issue number. An explicit open PR number reviews the published revision without pushing or editing PR metadata. The coordinator posts the fresh review; the utility preserves uncommitted work, never implements fixes or commits changes, and leaves remediation with `/team-lead`.
 
 ## Product boundaries
 
@@ -40,7 +40,7 @@ Read the authoritative sprint record and the task-named files before changing co
 
 ## State, Git, and acceptance
 
-- This repository's orchestration state backend is always `github-issues`.
+**State backend:** github-issues
 - Planning and execution must use `github-issues` without prompting for a backend.
 - A direct user instruction to execute, build, implement, continue, or review a named sprint/task is sufficient authorization for that action. Do not require a second approval conversation or treat stale issue wording such as `planning`, `blocked`, or `unapproved` as a blocker; reconcile the issue status as part of the work when practical.
 - Explicit human Git instructions take priority over the default review-before-commit workflow. When the user directs `commit`, `push`, or `commit and push`, carry out the requested operation on the intended task-owned work without requiring `SHIP IT`, green tests, manual validation, or another approval conversation. If review is incomplete or checks fail, record a human-directed checkpoint with the actual evidence; do not claim readiness or acceptance. In an ongoing commit/push conversation, `push the code` includes committing the discussed local changes—not merely pushing older commits. Preserve unrelated changes, exclude secrets/runtime artifacts, and retain feature-branch and non-destructive Git safeguards. See **Human-directed Git checkpoints** in `TEAM-ORCHESTRATION.md`.

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { CONFIG_DIR_NAME } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import type { ModelPin } from "./pi-pull-review/reviewer-model.ts";
 
 type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 type ResourceKind = "prompt" | "skill";
@@ -75,7 +76,25 @@ export default function skillModelRouter(pi: ExtensionAPI) {
 		return undefined;
 	}
 
+	function sessionPin(ctx: ExtensionContext): ModelPin | undefined {
+		const entry = ctx.sessionManager.getBranch().findLast(e => e.type === "custom" && e.customType === "skill-model-pin");
+		return entry?.type === "custom" ? entry.data as ModelPin : undefined;
+	}
+
+	async function applyPin(pin: ModelPin, ctx: ExtensionContext): Promise<RouteResult> {
+		const model = ctx.modelRegistry.find(pin.provider, pin.model);
+		if (!model) return { ok: false, message: `Pinned reviewer model not found: ${pin.provider}/${pin.model}` };
+		if (ctx.model?.provider !== pin.provider || ctx.model.id !== pin.model) {
+			if (!await pi.setModel(model)) return { ok: false, message: `Pinned reviewer model unavailable: ${pin.provider}/${pin.model}` };
+		}
+		if (pin.thinkingLevel !== undefined && pi.getThinkingLevel() !== pin.thinkingLevel) pi.setThinkingLevel(pin.thinkingLevel);
+		ctx.ui.setStatus("orchestration-route", `pinned review · ${pin.model}`);
+		return { ok: true, message: `Keeping pinned reviewer route: ${pin.provider}/${pin.model}` };
+	}
+
 	async function applyRoute(name: string, ctx: ExtensionContext, kind?: ResourceKind): Promise<RouteResult> {
+		const pin = sessionPin(ctx);
+		if (pin) return applyPin(pin, ctx);
 		if (configError) return { ok: false, message: `Model route configuration error: ${configError}` };
 
 		const found = findRoute(name, kind);
@@ -131,6 +150,13 @@ export default function skillModelRouter(pi: ExtensionAPI) {
 	});
 
 	pi.on("input", async (event, ctx) => {
+		const pin = sessionPin(ctx);
+		if (pin) {
+			const result = await applyPin(pin, ctx);
+			if (result.ok) return { action: "continue" as const };
+			ctx.ui.notify(`INCOMPLETE: ${result.message}. No review ran. Resume the parent session to retry.`, "error");
+			return { action: "handled" as const };
+		}
 		const text = event.text.trimStart();
 		const skillMatch = text.match(/^\/skill:([a-z0-9-]+)(?:\s|$)/i);
 		if (skillMatch && config.skills[skillMatch[1]]) {
@@ -149,7 +175,7 @@ export default function skillModelRouter(pi: ExtensionAPI) {
 	});
 
 	pi.on("tool_call", async (event, ctx) => {
-		if (event.toolName !== "read") return;
+		if (event.toolName !== "read" || sessionPin(ctx)) return;
 		const path = (event.input as { path?: unknown }).path;
 		if (typeof path !== "string") return;
 
