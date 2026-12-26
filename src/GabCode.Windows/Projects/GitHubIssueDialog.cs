@@ -32,7 +32,7 @@ internal sealed class GitHubIssueDialog : Window
         };
         url.Text = current?.Url ?? string.Empty;
         AutomationProperties.SetName(url, "GitHub issue URL");
-        AutomationProperties.SetName(error, "GitHub issue URL error");
+        AutomationProperties.SetLiveSetting(error, AutomationLiveSetting.Assertive);
         Loaded += (_, _) => url.Focus();
     }
 
@@ -47,9 +47,8 @@ internal sealed class GitHubIssueDialog : Window
         }
         catch (FormatException exception)
         {
-            error.Text = exception.Message;
             error.Visibility = Visibility.Visible;
-            AutomationProperties.SetLiveSetting(error, AutomationLiveSetting.Assertive);
+            WorktreeReferencesDialog.Report(error, exception.Message);
             url.Focus();
         }
     }

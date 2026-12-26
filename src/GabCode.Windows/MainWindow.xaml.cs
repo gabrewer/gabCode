@@ -24,6 +24,8 @@ public partial class MainWindow : Window
     private readonly WorkspaceSelectionPreference selectionPreference;
     private readonly LastWorkspacePreference lastWorkspacePreference;
     private readonly WorktreeReferenceStore worktreeReferences = new();
+    private readonly DispatcherTimer referenceRefresh = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2) };
+    private bool readingReferences;
     private string? activeWorkspacePath;
     private readonly GitWorktreeDiscovery worktreeDiscovery = new();
     private readonly IGabCodeInstanceLauncher instanceLauncher;
@@ -104,6 +106,8 @@ public partial class MainWindow : Window
         this.exitConfirmation = exitConfirmation ?? throw new ArgumentNullException(nameof(exitConfirmation));
         this.instanceLauncher = instanceLauncher ?? new GabCodeInstanceLauncher();
         InitializeComponent();
+        referenceRefresh.Tick += (_, _) => _ = UpdateWorktreeReferencesAsync();
+        Loaded += (_, _) => referenceRefresh.Start();
         terminalFontPreference.Changed += TerminalFontPreference_Changed;
         InputBindings.Add(new KeyBinding(RefreshWorktreesCommand, Key.F5, ModifierKeys.None) { CommandTarget = this });
         CommandBindings.Add(new CommandBinding(RefreshWorktreesCommand, RefreshWorktreesCommand_Executed, RefreshWorktreesCommand_CanExecute));
@@ -219,6 +223,8 @@ public partial class MainWindow : Window
     {
         openingFocusTarget = null;
         ClosedWorkspaceSurface.Visibility = Visibility.Collapsed;
+        ReferencesStatus.Text = string.Empty;
+        _ = UpdateWorktreeReferencesAsync();
         var pair = (terminalRegistry ??= new WorktreeTerminalRegistry(profileResolver.Resolve, () => terminalFontPreference.EffectiveSelection, activeWorkspacePath)).GetOrCreate(project!.ProjectFolder);
         var newlyOpened = !pair.First.HasStarted && !pair.Second.HasStarted;
         ObserveTerminalPair(pair);
@@ -1308,121 +1314,62 @@ public partial class MainWindow : Window
         _ = UpdateWorktreeReferencesAsync();
     }
 
-    private string? ReferenceWorkspacePath => activeWorkspacePath;
+    private bool CanManageReferences(string workspace, string worktree)
+    {
+        if (ownerClosing || closeInProgress || !WorktreePath.Comparer.Equals(activeWorkspacePath, workspace)) return false;
+        var selected = WorktreePath.Comparer.Equals(project?.ProjectFolder, worktree);
+        if (selected && ClosedWorkspaceSurface.Visibility == Visibility.Visible) return false;
+        return worktreeState?.Entries.Any(entry => WorktreePath.Comparer.Equals(entry.Path, worktree) &&
+            entry.Availability == WorktreeAvailability.Available) ?? selected;
+    }
 
     private async Task UpdateWorktreeReferencesAsync()
     {
-        var workspacePath = ReferenceWorkspacePath;
-        var worktreePath = project?.ProjectFolder;
-        if (string.IsNullOrWhiteSpace(workspacePath) || string.IsNullOrWhiteSpace(worktreePath))
-        {
-            MarkdownReferenceText.Text = string.Empty;
-            IssueReferenceText.Text = string.Empty;
-            MarkdownReferenceButton.Content = "▣  Markdown ▾";
-            IssueReferenceButton.Content = "⌁  GitHub issue ▾";
-            return;
-        }
+        if (ownerClosing || readingReferences || ClosedWorkspaceSurface.Visibility == Visibility.Visible ||
+            activeWorkspacePath is not { } workspace || project?.ProjectFolder is not { } worktree) return;
+        readingReferences = true;
         try
         {
-            var references = await worktreeReferences.ReadAsync(workspacePath, worktreePath);
-            if (!WorktreePath.Comparer.Equals(project?.ProjectFolder, worktreePath)) return;
-            var markdown = references.MarkdownPath is null ? "none" : File.Exists(references.MarkdownPath) ? WorktreeReferenceDisplay.MarkdownFileName(references.MarkdownPath) : $"missing — {WorktreeReferenceDisplay.MarkdownFileName(references.MarkdownPath)}";
-            var issue = references.Issue is null ? "none" : references.Issue.DisplayName;
-            MarkdownReferenceText.Text = markdown;
-            MarkdownReferenceButton.Content = $"▣  {(references.MarkdownPath is null ? "Markdown" : markdown)} ▾";
-            MarkdownReferenceButton.ToolTip = references.MarkdownPath ?? "Choose a Markdown reference";
-            MarkdownReferenceText.ToolTip = references.MarkdownPath;
-            AutomationProperties.SetName(MarkdownReferenceText, references.MarkdownPath is null ? "No Markdown reference" : $"Markdown reference: {references.MarkdownPath}");
-            IssueReferenceText.Text = issue;
-            IssueReferenceButton.Content = $"⌁  {(references.Issue is null ? "GitHub issue" : issue)} ▾";
-            IssueReferenceButton.ToolTip = references.Issue?.Url ?? "Add a GitHub issue reference";
-            IssueReferenceText.ToolTip = references.Issue?.Url;
-            AutomationProperties.SetName(IssueReferenceText, references.Issue is null ? "No GitHub issue reference" : $"GitHub issue reference: {references.Issue.Url}");
+            var references = await worktreeReferences.ReadCollectionAsync(workspace, worktree);
+            if (IsDisplayed()) WorktreeReferencesDialog.Report(ReferencesStatus,
+                references.MarkdownPaths.Count + references.Issues.Count == 0 ? "No references attached." :
+                $"Markdown: {references.MarkdownPaths.Count} · GitHub issues: {references.Issues.Count}");
         }
-        catch (Exception exception) { MarkdownReferenceText.Text = $"Could not load references: {exception.Message}"; IssueReferenceText.Text = string.Empty; }
-    }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            if (IsDisplayed()) WorktreeReferencesDialog.Report(ReferencesStatus, $"Could not load references: {error.Message}");
+        }
+        finally { readingReferences = false; }
 
-    private void ReferenceActions_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { ContextMenu: { } menu }) { menu.PlacementTarget = (Button)sender; menu.IsOpen = true; }
+        bool IsDisplayed() => !ownerClosing && ClosedWorkspaceSurface.Visibility != Visibility.Visible &&
+            WorktreePath.Comparer.Equals(activeWorkspacePath, workspace) &&
+            WorktreePath.Comparer.Equals(project?.ProjectFolder, worktree);
     }
 
     private async Task RemoveWorktreeReferencesAsync(string worktreePath)
     {
-        if (ReferenceWorkspacePath is not { } workspacePath) return;
+        if (activeWorkspacePath is not { } workspacePath) return;
         try { await worktreeReferences.RemoveWorktreeAsync(workspacePath, worktreePath); }
-        catch (Exception exception) { MarkdownReferenceText.Text = $"Worktree was removed, but its references could not be removed: {exception.Message}"; }
+        catch (Exception exception) { RefreshStatusText.Text = $"Worktree was removed, but its references could not be removed: {exception.Message}"; }
     }
 
-    private async void AssignMarkdown_Click(object sender, RoutedEventArgs e)
+    private void ManageWorktreeReferences_Click(object sender, RoutedEventArgs e)
     {
-        if (project is null || ReferenceWorkspacePath is not { } workspacePath) return;
-        var worktreePath = ContextEntry(sender)?.Path ?? project.ProjectFolder;
-        var dialog = new OpenFileDialog { Filter = "Markdown files|*.md;*.markdown", CheckFileExists = true };
-        if (dialog.ShowDialog(this) != true) return;
-        try { await worktreeReferences.SaveMarkdownAsync(workspacePath, worktreePath, dialog.FileName); await UpdateWorktreeReferencesAsync(); }
-        catch (Exception exception) { MarkdownReferenceText.Text = $"Could not save Markdown reference: {exception.Message}"; }
+        // A context-menu command never falls back to the selected worktree.
+        var target = sender is MenuItem ? ContextEntry(sender)?.Path : project?.ProjectFolder;
+        if (target is null || activeWorkspacePath is not { } workspace || !CanManageReferences(workspace, target)) return;
+        openingFocusTarget = null;
+        var dialog = new WorktreeReferencesDialog(worktreeReferences, workspace, target,
+            () => CanManageReferences(workspace, target), OpenInVsCode) { Owner = this };
+        _ = dialog.ShowDialog();
+        _ = UpdateWorktreeReferencesAsync();
     }
 
-    private async void AssignIssue_Click(object sender, RoutedEventArgs e)
+    private void McpSetup_Click(object sender, RoutedEventArgs e)
     {
-        if (project is null || ReferenceWorkspacePath is not { } workspacePath) return;
-        var worktreePath = ContextEntry(sender)?.Path ?? project.ProjectFolder;
-        try
-        {
-            var current = await worktreeReferences.ReadAsync(workspacePath, worktreePath);
-            var dialog = new GitHubIssueDialog(current.Issue) { Owner = this };
-            if (dialog.ShowDialog() != true || dialog.Issue is null) return;
-            await worktreeReferences.SaveIssueAsync(workspacePath, worktreePath, dialog.Issue);
-            await UpdateWorktreeReferencesAsync();
-        }
-        catch (Exception exception) { IssueReferenceText.Text = $"Could not save issue reference: {exception.Message}"; }
-    }
-
-    private async void RemoveMarkdown_Click(object sender, RoutedEventArgs e)
-    {
-        if (project is null || ReferenceWorkspacePath is not { } workspacePath) return;
-        try
-        {
-            await worktreeReferences.RemoveMarkdownAsync(workspacePath, ContextEntry(sender)?.Path ?? project.ProjectFolder);
-            await UpdateWorktreeReferencesAsync();
-        }
-        catch (Exception exception) { MarkdownReferenceText.Text = $"Could not remove Markdown reference: {exception.Message}"; }
-    }
-
-    private async void RemoveIssue_Click(object sender, RoutedEventArgs e)
-    {
-        if (project is null || ReferenceWorkspacePath is not { } workspacePath) return;
-        try
-        {
-            await worktreeReferences.RemoveIssueAsync(workspacePath, ContextEntry(sender)?.Path ?? project.ProjectFolder);
-            await UpdateWorktreeReferencesAsync();
-        }
-        catch (Exception exception) { IssueReferenceText.Text = $"Could not remove issue reference: {exception.Message}"; }
-    }
-
-    private async void OpenMarkdown_Click(object sender, RoutedEventArgs e)
-    {
-        if (project is null || ReferenceWorkspacePath is not { } workspacePath) return;
-        try
-        {
-            var markdown = (await worktreeReferences.ReadAsync(workspacePath, ContextEntry(sender)?.Path ?? project.ProjectFolder)).MarkdownPath;
-            if (markdown is null || !File.Exists(markdown)) { MarkdownReferenceText.Text = "Choose or locate a Markdown file before opening it."; return; }
-            OpenInVsCode(markdown);
-        }
-        catch (Exception exception) { MarkdownReferenceText.Text = $"Could not open Markdown in VS Code: {exception.Message}"; }
-    }
-
-    private async void OpenIssue_Click(object sender, RoutedEventArgs e)
-    {
-        if (project is null || ReferenceWorkspacePath is not { } workspacePath) return;
-        try
-        {
-            var issue = (await worktreeReferences.ReadAsync(workspacePath, ContextEntry(sender)?.Path ?? project.ProjectFolder)).Issue;
-            if (issue is null) { IssueReferenceText.Text = "Add a GitHub issue before opening it."; return; }
-            _ = Process.Start(new ProcessStartInfo(issue.Url) { UseShellExecute = true }) ?? throw new InvalidOperationException("The default browser could not be started.");
-        }
-        catch (Exception exception) { IssueReferenceText.Text = $"Could not open GitHub issue: {exception.Message}"; }
+        if (Environment.ProcessPath is not { } executable) return;
+        openingFocusTarget = null;
+        _ = new WorktreeMcpSetupDialog(executable) { Owner = this }.ShowDialog();
     }
 
     private static string DescribeWorkspaceOpenFailure(Exception exception) => exception switch
@@ -1454,6 +1401,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        referenceRefresh.Stop();
         stashWindowLifetime.Cancel();
         stashWindowLifetime.Dispose();
         ownerClosing = true;
