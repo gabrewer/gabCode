@@ -159,7 +159,12 @@
                             <MenuItem Header="Create worktree from selected branch" Click="CreateWorktreeFromSelectedBranch_Click" AutomationProperties.Name="Create worktree from selected branch" />
                             <MenuItem Header="Create worktree from existing branch" Click="CreateWorktreeFromExistingBranch_Click" AutomationProperties.Name="Create worktree from existing branch" />
                             <Separator />
-                            <MenuItem Header="Manage references…" Click="ManageWorktreeReferences_Click" AutomationProperties.Name="Manage worktree references" />
+                            <MenuItem Header="Markdown references" Tag="markdown" SubmenuOpened="WorktreeReferenceSubmenu_Opened">
+                                <MenuItem Header="Loading references…" IsEnabled="False" />
+                            </MenuItem>
+                            <MenuItem Header="GitHub issue references" Tag="issue" SubmenuOpened="WorktreeReferenceSubmenu_Opened">
+                                <MenuItem Header="Loading references…" IsEnabled="False" />
+                            </MenuItem>
                             <Separator />
                             <MenuItem Header="Delete worktree" Click="DeleteWorktree_Click" AutomationProperties.Name="Delete worktree" />
                         </ContextMenu>
@@ -176,11 +181,19 @@
             <Border x:Name="ReviewPanelBorder" Grid.Column="4" Background="#1D1E24" BorderBrush="#383A42" BorderThickness="1,0,0,0" Padding="10"><DockPanel><DockPanel DockPanel.Dock="Top"><Button x:Name="ReviewDockOptions" Style="{StaticResource DockOptionsStyle}" DockPanel.Dock="Right" Tag="review" Click="DockOptions_Click" ToolTip="Review panel options" AutomationProperties.Name="Review panel options"><StackPanel Orientation="Horizontal" IsHitTestVisible="False"><Path Width="20" Height="16" Stretch="Fill" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" Data="M 1,1 L 9,1 L 9,6 L 1,6 Z M 1,9 L 9,9 L 9,15 L 1,15 Z M 12,1 L 19,1 L 19,15 L 12,15 Z" /><Path Width="8" Height="5" Margin="5,0,0,0" VerticalAlignment="Center" Stretch="Fill" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5" Data="M 0,0 L 4,4 L 8,0" /></StackPanel></Button><TextBlock Text="Review" FontSize="16" FontWeight="SemiBold" Foreground="#F4F4F5" Margin="0,0,0,8" Tag="review" Focusable="True" KeyboardNavigation.IsTabStop="False" Cursor="SizeAll" LostMouseCapture="DockHeader_LostMouseCapture" MouseLeftButtonDown="DockHeader_MouseLeftButtonDown" MouseMove="DockHeader_MouseMove" MouseLeftButtonUp="DockHeader_MouseLeftButtonUp" /></DockPanel><ContentControl x:Name="ReviewSidebarRegion" Visibility="Collapsed" AutomationProperties.Name="Selected worktree review" /></DockPanel></Border>
             <Grid x:Name="TerminalGrid" Grid.Column="2">
                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition x:Name="DockMainTerminalRow" Height="2*" MinHeight="250" /><RowDefinition Height="5" /><RowDefinition x:Name="DockLowerTerminalRow" Height="*" MinHeight="190" /></Grid.RowDefinitions>
-                <DockPanel x:Name="WorktreeReferencesBar" Margin="12,8,12,4" AutomationProperties.Name="Worktree references">
-                    <Button x:Name="ManageReferencesButton" Content="References…" Click="ManageWorktreeReferences_Click" Margin="0,0,8,0" Padding="8,3" AutomationProperties.Name="Manage worktree references" />
-                    <Button Content="MCP setup…" Click="McpSetup_Click" Margin="0,0,8,0" Padding="8,3" AutomationProperties.Name="Worktree references MCP setup" />
-                    <TextBlock x:Name="ReferencesStatus" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource {x:Static SystemColors.ControlTextBrushKey}}" Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}" AutomationProperties.LiveSetting="Polite" />
-                </DockPanel>
+                <Grid x:Name="WorktreeReferencesBar" Margin="12,8,12,4" AutomationProperties.Name="Worktree references">
+                    <Grid.Resources><Style TargetType="Button"><Setter Property="Background" Value="Transparent" /><Setter Property="Foreground" Value="#E5E7EB" /><Setter Property="BorderBrush" Value="Transparent" /><Setter Property="Padding" Value="8,3" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="Template" Value="{StaticResource DarkButtonTemplate}" /><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#30323B" /><Setter Property="Foreground" Value="#FFFFFF" /><Setter Property="BorderBrush" Value="Transparent" /></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="#252832" /><Setter Property="Foreground" Value="#FFFFFF" /></Trigger></Style.Triggers></Style></Grid.Resources>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <Button x:Name="MarkdownReferenceButton" Content="▣  Markdown ▾" Click="ReferenceActions_Click" AutomationProperties.Name="Markdown reference actions">
+                        <Button.ContextMenu><ContextMenu Tag="markdown" Opened="ReferenceMenu_Opened" AutomationProperties.Name="Markdown references" /></Button.ContextMenu>
+                    </Button>
+                    <Button x:Name="IssueReferenceButton" Grid.Column="2" Content="⌁  GitHub issue ▾" Click="ReferenceActions_Click" AutomationProperties.Name="GitHub issue reference actions">
+                        <Button.ContextMenu><ContextMenu Tag="issue" Opened="ReferenceMenu_Opened" AutomationProperties.Name="GitHub issue references" /></Button.ContextMenu>
+                    </Button>
+                    <TextBlock x:Name="ReferencesStatus" Grid.Column="4" Margin="8,0,0,0" VerticalAlignment="Center"
+                               HorizontalAlignment="Right" MaxWidth="160" TextTrimming="CharacterEllipsis"
+                               Foreground="#E5E7EB" AutomationProperties.LiveSetting="Polite" />
+                </Grid>
                 <Border Grid.Row="1" Margin="12,3,12,3" BorderBrush="#4A4A4A" BorderThickness="1" CornerRadius="3"><ContentControl x:Name="MainTerminalRegion" AutomationProperties.Name="Main terminal region" /></Border>
                 <GridSplitter Grid.Row="2" Height="5" HorizontalAlignment="Stretch" Background="#555555" ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" AutomationProperties.Name="Resize main and bottom terminal regions" />
                 <Border Grid.Row="3" Margin="12,3,12,12" BorderBrush="#4A4A4A" BorderThickness="1" CornerRadius="3"><ContentControl x:Name="BottomTerminalRegion" AutomationProperties.Name="Bottom terminal region" /></Border>
