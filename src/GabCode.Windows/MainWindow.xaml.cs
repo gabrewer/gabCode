@@ -26,6 +26,9 @@ public partial class MainWindow : Window
     private readonly WorktreeReferenceStore worktreeReferences = new();
     private readonly DispatcherTimer referenceRefresh = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2) };
     private bool readingReferences;
+    private long referenceRevision;
+    private ReferenceTarget? referenceSnapshotTarget;
+    private IReadOnlyList<ReferencePresentationItem> referenceSnapshot = [];
     private string? activeWorkspacePath;
     private readonly GitWorktreeDiscovery worktreeDiscovery = new();
     private readonly IGabCodeInstanceLauncher instanceLauncher;
@@ -224,6 +227,11 @@ public partial class MainWindow : Window
         openingFocusTarget = null;
         ClosedWorkspaceSurface.Visibility = Visibility.Collapsed;
         ReferencesStatus.Text = string.Empty;
+        ReferencesStatus.ToolTip = null;
+        ++referenceRevision;
+        referenceSnapshotTarget = null;
+        referenceSnapshot = [];
+        UpdateReferenceButtons(referenceSnapshot);
         _ = UpdateWorktreeReferencesAsync();
         var pair = (terminalRegistry ??= new WorktreeTerminalRegistry(profileResolver.Resolve, () => terminalFontPreference.EffectiveSelection, activeWorkspacePath)).GetOrCreate(project!.ProjectFolder);
         var newlyOpened = !pair.First.HasStarted && !pair.Second.HasStarted;
@@ -1323,27 +1331,69 @@ public partial class MainWindow : Window
             entry.Availability == WorktreeAvailability.Available) ?? selected;
     }
 
+    private sealed record ReferenceTarget(string Workspace, string Worktree)
+    {
+        internal bool Matches(ReferenceTarget? other) => other is not null &&
+            WorktreePath.Comparer.Equals(Workspace, other.Workspace) && WorktreePath.Comparer.Equals(Worktree, other.Worktree);
+    }
+
+    private ReferenceTarget? SelectedReferenceTarget() =>
+        activeWorkspacePath is { } workspace && project?.ProjectFolder is { } worktree ? new(workspace, worktree) : null;
+
     private async Task UpdateWorktreeReferencesAsync()
     {
         if (ownerClosing || readingReferences || ClosedWorkspaceSurface.Visibility == Visibility.Visible ||
-            activeWorkspacePath is not { } workspace || project?.ProjectFolder is not { } worktree) return;
+            SelectedReferenceTarget() is not { } target) return;
         readingReferences = true;
+        var revision = referenceRevision;
         try
         {
-            var references = await worktreeReferences.ReadCollectionAsync(workspace, worktree);
-            if (IsDisplayed()) WorktreeReferencesDialog.Report(ReferencesStatus,
-                references.MarkdownPaths.Count + references.Issues.Count == 0 ? "No references attached." :
-                $"Markdown: {references.MarkdownPaths.Count} · GitHub issues: {references.Issues.Count}");
+            var references = await ReadReferenceItemsAsync(target);
+            if (!IsDisplayed()) return;
+            referenceSnapshotTarget = target;
+            referenceSnapshot = references;
+            UpdateReferenceButtons(references);
+            if (ReferencesStatus.Text == "Could not load references.") WorktreeReferenceMenu.Report(ReferencesStatus, string.Empty);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception error) when (IsReferenceError(error))
         {
-            if (IsDisplayed()) WorktreeReferencesDialog.Report(ReferencesStatus, $"Could not load references: {error.Message}");
+            if (!IsDisplayed()) return;
+            referenceSnapshotTarget = null;
+            referenceSnapshot = [];
+            UpdateReferenceButtons(referenceSnapshot);
+            WorktreeReferenceMenu.Report(ReferencesStatus, "Could not load references.");
         }
         finally { readingReferences = false; }
 
-        bool IsDisplayed() => !ownerClosing && ClosedWorkspaceSurface.Visibility != Visibility.Visible &&
-            WorktreePath.Comparer.Equals(activeWorkspacePath, workspace) &&
-            WorktreePath.Comparer.Equals(project?.ProjectFolder, worktree);
+        bool IsDisplayed() => !ownerClosing && revision == referenceRevision &&
+            ClosedWorkspaceSurface.Visibility != Visibility.Visible && target.Matches(SelectedReferenceTarget());
+    }
+
+    private async Task<IReadOnlyList<ReferencePresentationItem>> ReadReferenceItemsAsync(ReferenceTarget target)
+    {
+        var references = await worktreeReferences.ReadCollectionAsync(target.Workspace, target.Worktree);
+        return await Task.Run(() => ReferenceCollectionPresentation.Create(references, File.Exists));
+    }
+
+    private void UpdateReferenceButtons(IReadOnlyList<ReferencePresentationItem> references)
+    {
+        var markdown = references.Count(item => item.MarkdownPath is not null);
+        var issues = references.Count - markdown;
+        SetButton(MarkdownReferenceButton, "▣", "Markdown", markdown,
+            references.FirstOrDefault(item => item.MarkdownPath is not null)?.MarkdownPath is { } path
+                ? WorktreeReferenceDisplay.MarkdownFileName(path, 24) : null);
+        SetButton(IssueReferenceButton, "⌁", "GitHub issue", issues,
+            references.FirstOrDefault(item => item.Issue is not null)?.Issue?.DisplayName);
+
+        static void SetButton(Button button, string icon, string label, int count, string? first)
+        {
+            var display = count switch { 1 => first ?? label, > 1 => $"{label} ({count})", _ => label };
+            if (display.Length > 27) display = display[..26] + "…";
+            var text = $"{icon}  {display} ▾";
+            if (!Equals(button.Content, text)) button.Content = text;
+            var name = $"{label} references, {count} attached";
+            if (AutomationProperties.GetName(button) != name) AutomationProperties.SetName(button, name);
+        }
     }
 
     private async Task RemoveWorktreeReferencesAsync(string worktreePath)
@@ -1353,17 +1403,153 @@ public partial class MainWindow : Window
         catch (Exception exception) { RefreshStatusText.Text = $"Worktree was removed, but its references could not be removed: {exception.Message}"; }
     }
 
-    private void ManageWorktreeReferences_Click(object sender, RoutedEventArgs e)
+    private void ReferenceActions_Click(object sender, RoutedEventArgs e)
     {
-        // A context-menu command never falls back to the selected worktree.
-        var target = sender is MenuItem ? ContextEntry(sender)?.Path : project?.ProjectFolder;
-        if (target is null || activeWorkspacePath is not { } workspace || !CanManageReferences(workspace, target)) return;
-        openingFocusTarget = null;
-        var dialog = new WorktreeReferencesDialog(worktreeReferences, workspace, target,
-            () => CanManageReferences(workspace, target), OpenInVsCode) { Owner = this };
-        _ = dialog.ShowDialog();
-        _ = UpdateWorktreeReferencesAsync();
+        if (sender is not Button { ContextMenu: { } menu } button) return;
+        menu.PlacementTarget = button;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
     }
+
+    private async void ReferenceMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        if (sender is ContextMenu menu)
+            await PopulateReferenceMenuAsync(menu, SelectedReferenceTarget(), () => menu.IsOpen,
+                () => McpSetup_Click(menu, e));
+    }
+
+    private async void WorktreeReferenceSubmenu_Opened(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem menu || !ReferenceEquals(e.OriginalSource, menu)) return;
+        var target = ContextEntry(menu)?.Path is { } path && activeWorkspacePath is { } workspace
+            ? new ReferenceTarget(workspace, path) : null;
+        await PopulateReferenceMenuAsync(menu, target, () => menu.IsSubmenuOpen);
+    }
+
+    private async Task PopulateReferenceMenuAsync(ItemsControl menu, ReferenceTarget? target, Func<bool> isOpen, Action? setup = null)
+    {
+        var markdown = menu.Tag as string == "markdown";
+        if (target is null || !CanManageReferences(target.Workspace, target.Worktree))
+        {
+            SetMessage("Worktree unavailable");
+            return;
+        }
+
+        if (target.Matches(referenceSnapshotTarget))
+        {
+            Populate(referenceSnapshot);
+            return;
+        }
+
+        var loading = SetMessage("Loading references…");
+        try
+        {
+            var items = await ReadReferenceItemsAsync(target);
+            if (IsCurrent()) Populate(items);
+        }
+        catch (Exception error) when (IsReferenceError(error))
+        {
+            if (IsCurrent()) SetMessage("Could not load references");
+        }
+
+        bool IsCurrent() => isOpen() && menu.Items.Contains(loading) && CanManageReferences(target.Workspace, target.Worktree);
+        MenuItem SetMessage(string message)
+        {
+            var item = new MenuItem { Header = message, IsEnabled = false };
+            menu.Items.Clear();
+            menu.Items.Add(item);
+            return item;
+        }
+
+        void Populate(IReadOnlyList<ReferencePresentationItem> items) =>
+            WorktreeReferenceMenu.Populate(menu, markdown, items,
+                () => RunReferenceActionAsync(target, () => AddReferenceAsync(target, markdown)),
+                item => RunReferenceActionAsync(target, () => OpenReferenceAsync(target, item)),
+                item => RunReferenceActionAsync(target, () => DetachReferenceAsync(target, item)), setup);
+    }
+
+    private void RequireReferenceTarget(ReferenceTarget target)
+    {
+        if (!CanManageReferences(target.Workspace, target.Worktree))
+            throw new InvalidOperationException("This worktree is no longer available.");
+    }
+
+    private async Task RunReferenceActionAsync(ReferenceTarget target, Func<Task> action)
+    {
+        try
+        {
+            RequireReferenceTarget(target);
+            ReferencesStatus.ToolTip = null;
+            WorktreeReferenceMenu.Report(ReferencesStatus, string.Empty);
+            await action();
+        }
+        catch (Exception error) when (IsReferenceError(error))
+        {
+            if (!ownerClosing)
+            {
+                // Error feedback is explicit; routine successful opens and mutations stay quiet.
+                WorktreeReferenceMenu.Report(ReferencesStatus, error.Message);
+                ReferencesStatus.ToolTip = error.Message;
+            }
+        }
+        if (target.Matches(SelectedReferenceTarget()))
+        {
+            ++referenceRevision;
+            referenceSnapshotTarget = null;
+            await UpdateWorktreeReferencesAsync();
+        }
+    }
+
+    private async Task AddReferenceAsync(ReferenceTarget target, bool markdown)
+    {
+        if (markdown)
+        {
+            var picker = new OpenFileDialog
+            {
+                Filter = "Markdown files|*.md;*.markdown", CheckFileExists = true, InitialDirectory = target.Worktree, Multiselect = true,
+            };
+            if (picker.ShowDialog(this) != true) return;
+            foreach (var path in picker.FileNames)
+            {
+                RequireReferenceTarget(target);
+                await worktreeReferences.AddMarkdownAsync(target.Workspace, target.Worktree, path);
+            }
+        }
+        else
+        {
+            var dialog = new GitHubIssueDialog { Owner = this };
+            if (dialog.ShowDialog() != true || dialog.Issue is not { } issue) return;
+            RequireReferenceTarget(target);
+            await worktreeReferences.AddIssueAsync(target.Workspace, target.Worktree, issue);
+        }
+    }
+
+    private async Task OpenReferenceAsync(ReferenceTarget target, ReferencePresentationItem item)
+    {
+        if (item.MarkdownPath is { } markdown)
+        {
+            if (!await Task.Run(() => File.Exists(markdown)))
+                throw new FileNotFoundException("Markdown file unavailable. You can still detach it.");
+            RequireReferenceTarget(target);
+            OpenInVsCode(markdown);
+        }
+        else if (item.Issue is { } issue)
+        {
+            using var browser = Process.Start(new ProcessStartInfo(issue.Url) { UseShellExecute = true })
+                ?? throw new InvalidOperationException("The default browser could not be started.");
+        }
+    }
+
+    private async Task DetachReferenceAsync(ReferenceTarget target, ReferencePresentationItem item)
+    {
+        if (item.MarkdownPath is { } markdown)
+            await worktreeReferences.RemoveMarkdownAsync(target.Workspace, target.Worktree, markdown);
+        else if (item.Issue is { } issue)
+            await worktreeReferences.RemoveIssueAsync(target.Workspace, target.Worktree, issue);
+    }
+
+    private static bool IsReferenceError(Exception error) =>
+        error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or Win32Exception;
 
     private void McpSetup_Click(object sender, RoutedEventArgs e)
     {

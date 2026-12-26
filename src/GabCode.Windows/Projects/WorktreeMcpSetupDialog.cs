@@ -38,8 +38,8 @@ internal sealed class WorktreeMcpSetupDialog : Window
             var copy = new Button { Content = $"Copy {label}", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0) };
             copy.Click += (_, _) =>
             {
-                try { Clipboard.SetText(configuration); WorktreeReferencesDialog.Report(status, $"Copied {label}."); }
-                catch (ExternalException) { WorktreeReferencesDialog.Report(status, "Could not copy. Select the example and press Ctrl+C to retry."); }
+                try { Clipboard.SetText(configuration); WorktreeReferenceMenu.Report(status, $"Copied {label}."); }
+                catch (ExternalException) { WorktreeReferenceMenu.Report(status, "Could not copy. Select the example and press Ctrl+C to retry."); }
             };
             panel.Children.Add(copy);
         }

@@ -48,7 +48,7 @@ internal sealed class GitHubIssueDialog : Window
         catch (FormatException exception)
         {
             error.Visibility = Visibility.Visible;
-            WorktreeReferencesDialog.Report(error, exception.Message);
+            WorktreeReferenceMenu.Report(error, exception.Message);
             url.Focus();
         }
     }

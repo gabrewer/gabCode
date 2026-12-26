@@ -1,5 +1,8 @@
 using System.IO;
 using System.Text.Json;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using GabCode.Windows.Projects;
 
 namespace GabCode.Windows.Tests.Projects;
@@ -58,5 +61,61 @@ public sealed class MultipleReferenceUiTests
         Assert.Contains(@"C:\two\plan.md", items[1].Label);
         Assert.Contains("one/repo#42", items[2].Label);
         Assert.Contains("two/repo#42", items[3].Label);
+    }
+
+    [Fact]
+    public async Task Selecting_a_top_level_reference_opens_that_item_and_detach_is_separate()
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var issue = new GitHubIssueReference("one", "repo", 42);
+                var rows = ReferenceCollectionPresentation.Create(new([@"C:\one\plan.md", @"C:\two\plan.md"], [issue]), _ => true);
+                var menu = new ContextMenu();
+                var selections = new List<(string Action, ReferencePresentationItem Item)>();
+                Task Select(string action, ReferencePresentationItem item)
+                {
+                    selections.Add((action, item));
+                    return Task.CompletedTask;
+                }
+
+                WorktreeReferenceMenu.Populate(menu, true, rows, () => Task.CompletedTask,
+                    item => Select("open", item), item => Select("detach", item));
+                Assert.Empty(selections);
+                var second = Assert.IsType<MenuItem>(menu.Items[1]);
+                Assert.False(second.HasItems);
+                Assert.Equal(@"Open Markdown: C:\two\plan.md", AutomationProperties.GetName(second));
+                second.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                var detach = Assert.Single(menu.Items.OfType<MenuItem>(), item => Equals(item.Header, "Detach Markdown"));
+                Assert.IsType<MenuItem>(detach.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Assert.Equal(new[] { ("open", rows[1]), ("detach", rows[0]) }, selections);
+
+                WorktreeReferenceMenu.Populate(menu, false, rows, () => Task.CompletedTask,
+                    item => Select("open", item), item => Select("detach", item));
+                Assert.IsType<MenuItem>(menu.Items[0]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Assert.Same(issue, selections[^1].Item.Issue);
+                done.SetResult();
+            }
+            catch (Exception error) { done.SetException(error); }
+        }) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public void Dropdown_labels_show_short_names_by_default_and_paths_for_duplicates()
+    {
+        var collection = new WorktreeReferenceCollection(
+            [@"C:\one\plan.md", @"C:\two\PLAN.md", @"C:\two\notes.md"],
+            [new GitHubIssueReference("one", "repo", 42), new GitHubIssueReference("two", "repo", 42)]);
+        var rows = ReferenceCollectionPresentation.Create(collection, path => !path.EndsWith("PLAN.md", StringComparison.Ordinal));
+        Assert.Equal(@"plan.md — C:\one", rows[0].MenuLabel);
+        Assert.Equal(@"PLAN.md — C:\two (missing)", rows[1].MenuLabel);
+        Assert.Equal("notes.md", rows[2].MenuLabel);
+        Assert.Equal("one/repo#42", rows[3].MenuLabel);
+        Assert.Equal("two/repo#42", rows[4].MenuLabel);
     }
 }
