@@ -1367,42 +1367,60 @@ public partial class MainWindow : Window
     {
         if (project is null || ReferenceWorkspacePath is not { } workspacePath) return;
         var worktreePath = ContextEntry(sender)?.Path ?? project.ProjectFolder;
-        var current = await worktreeReferences.ReadAsync(workspacePath, worktreePath);
-        var dialog = new GitHubIssueDialog(current.Issue) { Owner = this };
-        if (dialog.ShowDialog() != true || dialog.Issue is null) return;
-        try { await worktreeReferences.SaveIssueAsync(workspacePath, worktreePath, dialog.Issue); await UpdateWorktreeReferencesAsync(); }
+        try
+        {
+            var current = await worktreeReferences.ReadAsync(workspacePath, worktreePath);
+            var dialog = new GitHubIssueDialog(current.Issue) { Owner = this };
+            if (dialog.ShowDialog() != true || dialog.Issue is null) return;
+            await worktreeReferences.SaveIssueAsync(workspacePath, worktreePath, dialog.Issue);
+            await UpdateWorktreeReferencesAsync();
+        }
         catch (Exception exception) { IssueReferenceText.Text = $"Could not save issue reference: {exception.Message}"; }
     }
 
     private async void RemoveMarkdown_Click(object sender, RoutedEventArgs e)
     {
         if (project is null || ReferenceWorkspacePath is not { } workspacePath) return;
-        await worktreeReferences.RemoveMarkdownAsync(workspacePath, ContextEntry(sender)?.Path ?? project.ProjectFolder);
-        await UpdateWorktreeReferencesAsync();
+        try
+        {
+            await worktreeReferences.RemoveMarkdownAsync(workspacePath, ContextEntry(sender)?.Path ?? project.ProjectFolder);
+            await UpdateWorktreeReferencesAsync();
+        }
+        catch (Exception exception) { MarkdownReferenceText.Text = $"Could not remove Markdown reference: {exception.Message}"; }
     }
 
     private async void RemoveIssue_Click(object sender, RoutedEventArgs e)
     {
         if (project is null || ReferenceWorkspacePath is not { } workspacePath) return;
-        await worktreeReferences.RemoveIssueAsync(workspacePath, ContextEntry(sender)?.Path ?? project.ProjectFolder);
-        await UpdateWorktreeReferencesAsync();
+        try
+        {
+            await worktreeReferences.RemoveIssueAsync(workspacePath, ContextEntry(sender)?.Path ?? project.ProjectFolder);
+            await UpdateWorktreeReferencesAsync();
+        }
+        catch (Exception exception) { IssueReferenceText.Text = $"Could not remove issue reference: {exception.Message}"; }
     }
 
     private async void OpenMarkdown_Click(object sender, RoutedEventArgs e)
     {
         if (project is null || ReferenceWorkspacePath is not { } workspacePath) return;
-        var markdown = (await worktreeReferences.ReadAsync(workspacePath, ContextEntry(sender)?.Path ?? project.ProjectFolder)).MarkdownPath;
-        if (markdown is null || !File.Exists(markdown)) { MarkdownReferenceText.Text = "Choose or locate a Markdown file before opening it."; return; }
-        try { OpenInVsCode(markdown); }
+        try
+        {
+            var markdown = (await worktreeReferences.ReadAsync(workspacePath, ContextEntry(sender)?.Path ?? project.ProjectFolder)).MarkdownPath;
+            if (markdown is null || !File.Exists(markdown)) { MarkdownReferenceText.Text = "Choose or locate a Markdown file before opening it."; return; }
+            OpenInVsCode(markdown);
+        }
         catch (Exception exception) { MarkdownReferenceText.Text = $"Could not open Markdown in VS Code: {exception.Message}"; }
     }
 
     private async void OpenIssue_Click(object sender, RoutedEventArgs e)
     {
         if (project is null || ReferenceWorkspacePath is not { } workspacePath) return;
-        var issue = (await worktreeReferences.ReadAsync(workspacePath, ContextEntry(sender)?.Path ?? project.ProjectFolder)).Issue;
-        if (issue is null) { IssueReferenceText.Text = "Add a GitHub issue before opening it."; return; }
-        try { _ = Process.Start(new ProcessStartInfo(issue.Url) { UseShellExecute = true }) ?? throw new InvalidOperationException("The default browser could not be started."); }
+        try
+        {
+            var issue = (await worktreeReferences.ReadAsync(workspacePath, ContextEntry(sender)?.Path ?? project.ProjectFolder)).Issue;
+            if (issue is null) { IssueReferenceText.Text = "Add a GitHub issue before opening it."; return; }
+            _ = Process.Start(new ProcessStartInfo(issue.Url) { UseShellExecute = true }) ?? throw new InvalidOperationException("The default browser could not be started.");
+        }
         catch (Exception exception) { IssueReferenceText.Text = $"Could not open GitHub issue: {exception.Message}"; }
     }
 
