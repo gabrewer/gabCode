@@ -78,7 +78,7 @@ public sealed class WorktreeReferenceStoreTests
     }
 
     [Fact]
-    public async Task Recovers_from_corrupt_local_metadata_without_blocking_a_valid_assignment()
+    public async Task Rejects_assignment_when_local_metadata_is_corrupt_without_overwriting_it()
     {
         var root = TemporaryDirectory();
         try
@@ -91,10 +91,8 @@ public sealed class WorktreeReferenceStoreTests
             var workspace = Path.Combine(root, "project.gabcode-workspace");
             var worktree = Path.Combine(root, "wt", "feature");
 
-            Assert.Equal(WorktreeReference.Empty, await store.ReadAsync(workspace, worktree));
-            await store.SaveMarkdownAsync(workspace, worktree, markdown);
-
-            Assert.Equal(Path.GetFullPath(markdown), (await store.ReadAsync(workspace, worktree)).MarkdownPath);
+            await Assert.ThrowsAnyAsync<Exception>(() => store.SaveMarkdownAsync(workspace, worktree, markdown));
+            Assert.Equal("not json", await File.ReadAllTextAsync(storePath));
         }
         finally { Delete(root); }
     }
