@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "cases": [
+    {"id":"multiple-add-list", "steps":[{"op":"add","worktree":"A","kind":"markdown","value":"a.md"},{"op":"add","worktree":"A","kind":"markdown","value":"b.md"},{"op":"add","worktree":"A","kind":"issue","value":"https://github.com/acme/repo/issues/1"},{"op":"add","worktree":"A","kind":"issue","value":"https://github.com/acme/repo/issues/2"},{"op":"list","worktree":"A"}], "expected":{"A":["a.md","b.md","https://github.com/acme/repo/issues/1","https://github.com/acme/repo/issues/2"],"B":[]}},
+    {"id":"duplicate-canonical-issue", "steps":[{"op":"add","worktree":"A","kind":"issue","value":"https://github.com/acme/repo/issues/1"},{"op":"add","worktree":"A","kind":"issue","value":"https://github.com/ACME/REPO/issues/1?x=1#comment"}], "expected":{"status":"already_attached","A":["https://github.com/acme/repo/issues/1"]}},
+    {"id":"terminal-not-selection-or-cwd", "steps":[{"op":"switch_visible","worktree":"B"},{"op":"chdir","worktree":"B"},{"op":"add","worktree":"A","kind":"markdown","value":"a.md"}], "expected":{"status":"added","A":["a.md"],"B":[]}},
+    {"id":"migration-restart", "steps":[{"op":"migrate","worktree":"A","markdown":"a.md","issue":"https://github.com/acme/repo/issues/1"},{"op":"add","worktree":"A","kind":"markdown","value":"b.md"},{"op":"restart"}], "expected":{"A":["a.md","b.md","https://github.com/acme/repo/issues/1"]}},
+    {"id":"detach-missing-preserves-others", "steps":[{"op":"add","worktree":"A","kind":"markdown","value":"a.md"},{"op":"add","worktree":"B","kind":"markdown","value":"A/a.md"},{"op":"delete_file","value":"A/a.md"},{"op":"remove","worktree":"A","kind":"markdown","value":"a.md"}], "expected":{"status":"removed","A":[],"B":["A/a.md"]}},
+    {"id":"duplicate-normalized-markdown", "steps":[{"op":"add","worktree":"A","kind":"markdown","value":"a.md"},{"op":"add","worktree":"A","kind":"markdown","value":"./a.md"}], "expected":{"status":"already_attached","A":["a.md"]}},
+    {"id":"detach-issue-leaves-other-references", "steps":[{"op":"add","worktree":"A","kind":"markdown","value":"a.md"},{"op":"add","worktree":"A","kind":"issue","value":"https://github.com/acme/repo/issues/1"},{"op":"add","worktree":"A","kind":"issue","value":"https://github.com/acme/repo/issues/2"},{"op":"remove","worktree":"A","kind":"issue","value":"https://github.com/ACME/REPO/issues/1"}], "expected":{"status":"removed","A":["a.md","https://github.com/acme/repo/issues/2"]}},
+    {"id":"unbound-rejected", "steps":[{"op":"add","worktree":null,"kind":"markdown","value":"a.md"}], "expected":{"error":"unavailable_context","A":[],"B":[]}},
+    {"id":"stale-rejected", "steps":[{"op":"revoke","worktree":"A"},{"op":"add","worktree":"A","kind":"markdown","value":"a.md"}], "expected":{"error":"unavailable_context","A":[]}},
+    {"id":"invalid-preserves-state", "steps":[{"op":"add","worktree":"A","kind":"markdown","value":"a.md"},{"op":"add","worktree":"A","kind":"issue","value":"https://github.com/acme/repo/pull/1"}], "expected":{"error":"invalid_reference","A":["a.md"]}},
+    {"id":"concurrent-add-no-loss", "steps":[{"op":"concurrent_add","worktree":"A","values":["a.md","b.md"]}], "expected":{"A":["a.md","b.md"]}},
+    {"id":"remove-absent", "steps":[{"op":"remove","worktree":"A","kind":"markdown","value":"a.md"}], "expected":{"status":"not_attached","A":[]}},
+    {"id":"storage-failure", "steps":[{"op":"add","worktree":"A","kind":"markdown","value":"a.md"},{"op":"fail_storage"},{"op":"add","worktree":"A","kind":"markdown","value":"b.md"}], "expected":{"error":"storage_failure","A":["a.md"]}}
+  ]
+}

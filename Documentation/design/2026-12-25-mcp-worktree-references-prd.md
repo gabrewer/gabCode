@@ -39,12 +39,12 @@ MCP is an external tool interface, not a new shared application core. Extend the
 
 ## Milestones
 
-1. **Define shared examples and prove local setup.** Specify tool inputs/results and migration cases. Demonstrate a one-time client registration that can distinguish terminals launched for A and B without baking either path into the client configuration.
+1. **Land the shared contract and conformance cases.** The [tool contract and fixtures](../../tests/fixtures/mcp-worktree-references/README.md) specify inputs, outcomes, and migration cases. Terminal-binding proofs of concept are feasibility evidence tracked in [#159](https://github.com/gabrewer/gabCode/issues/159), not implementation tasks or production acceptance.
 2. **Deliver the Windows increment.** Implement migration, native reference actions, setup, and MCP tools. On Windows, attach two files and two issues from A while viewing B; verify A alone changes, keyboard focus stays put, and Narrator can distinguish the entries.
 3. **Deliver the macOS increment.** Deliver the same workflow using native macOS storage and UI. Repeat the two-worktree scenario on macOS with keyboard and VoiceOver; Windows evidence is not a substitute.
 4. **Verify the handoff.** On each platform, exercise duplicate adds, ambiguous filenames, concurrent adds, missing targets, and stale terminal context. Restart, detach one of each kind, and verify the remaining references, original files, and GitHub issues are unchanged. Demonstrate the workflow with two distinct MCP clients to check that it does not depend on a particular agent.
 
 ## Open questions
 
-- Which local MCP transport and packaging approach on each OS can carry a trustworthy terminal binding through a one-time client setup without a background service? Prove this before committing to a transport or SDK.
+- What native packaging, binding validation, and revocation mechanisms will each platform use for production? The feasibility probes do not establish production trust or lifecycle behavior, and the shared contract does not prescribe a runtime or SDK.
 - Which two MCP clients should supply the first tested setup examples? Those examples are interoperability checks, not a client allowlist.
