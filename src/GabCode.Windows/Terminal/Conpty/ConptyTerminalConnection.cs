@@ -60,6 +60,8 @@ internal sealed class ConptyTerminalConnection : ITerminalConnection, IAsyncDisp
         }
     }
 
+    internal TerminalMcpJobBinding? McpBinding { get; private set; }
+
     public int? ProcessId
     {
         get
@@ -224,6 +226,7 @@ internal sealed class ConptyTerminalConnection : ITerminalConnection, IAsyncDisp
                 lock (sync)
                 {
                     session = createdSession;
+                    McpBinding = createdSession.McpBinding;
                     processId = checked((int)createdSession.ProcessId);
                     var initialSize = pendingInitialSize ?? requestedSize;
                     createdSession.Resize(initialSize.Columns, initialSize.Rows);
@@ -688,6 +691,8 @@ internal sealed class ConptyTerminalConnection : ITerminalConnection, IAsyncDisp
             ProcessId = processId;
         }
 
+        internal TerminalMcpJobBinding? McpBinding { get; private set; }
+
         internal FileStream Input { get; }
 
         internal FileStream Output { get; }
@@ -742,7 +747,9 @@ internal sealed class ConptyTerminalConnection : ITerminalConnection, IAsyncDisp
                     ConptyNativeMethods.ThrowLastWin32Error("Could not attach the pseudoconsole process attribute.");
                 }
 
-                job = CreateKillOnCloseJob();
+                var scope = options.WorkspacePath is { } workspace ? new TerminalMcpJobBinding.LaunchScope(workspace, options.WorkingDirectory, options.McpGitPath, Guid.NewGuid().ToString("N")) : null;
+                job = CreateKillOnCloseJob(scope?.JobName);
+                var binding = scope is null ? null : new TerminalMcpJobBinding(scope, job);
                 var startupInfo = new ConptyNativeMethods.StartupInfoEx
                 {
                     StartupInfo = new ConptyNativeMethods.StartupInfo
@@ -758,8 +765,9 @@ internal sealed class ConptyTerminalConnection : ITerminalConnection, IAsyncDisp
                     _ = commandLine.Append(' ').Append(options.Arguments);
                 }
 
-                environmentBlock = Marshal.AllocHGlobal(checked(options.EnvironmentBlock.Length * sizeof(char)));
-                Marshal.Copy(options.EnvironmentBlock.ToCharArray(), 0, environmentBlock, options.EnvironmentBlock.Length);
+                var environment = binding is null ? options.EnvironmentBlock : options.EnvironmentBlockWith(TerminalMcpJobBinding.Variable, binding.Descriptor);
+                environmentBlock = Marshal.AllocHGlobal(checked(environment.Length * sizeof(char)));
+                Marshal.Copy(environment.ToCharArray(), 0, environmentBlock, environment.Length);
                 if (!ConptyNativeMethods.CreateProcessW(
                     null,
                     commandLine,
@@ -794,6 +802,7 @@ internal sealed class ConptyTerminalConnection : ITerminalConnection, IAsyncDisp
                     inputRead!,
                     outputWrite!,
                     processInformation.ProcessId);
+                created.McpBinding = binding;
                 pseudoConsole = IntPtr.Zero;
                 process = null;
                 thread = null;
@@ -932,9 +941,9 @@ internal sealed class ConptyTerminalConnection : ITerminalConnection, IAsyncDisp
             }
         }
 
-        private static SafeKernelObjectHandle CreateKillOnCloseJob()
+        private static SafeKernelObjectHandle CreateKillOnCloseJob(string? name)
         {
-            var job = ConptyNativeMethods.CreateJobObjectW(IntPtr.Zero, null);
+            var job = ConptyNativeMethods.CreateJobObjectW(IntPtr.Zero, name);
             if (job.IsInvalid)
             {
                 ConptyNativeMethods.ThrowLastWin32Error("Could not create terminal cleanup job.");

@@ -23,7 +23,8 @@ internal sealed class TerminalHostedSession : IAsyncDisposable
         TerminalSessionKind kind,
         string workingDirectory,
         TerminalProfileResolution profile,
-        TerminalFontSelection? fontSelection = null)
+        TerminalFontSelection? fontSelection = null,
+        string? workspacePath = null)
     {
         Kind = kind;
         Profile = profile ?? throw new ArgumentNullException(nameof(profile));
@@ -39,7 +40,8 @@ internal sealed class TerminalHostedSession : IAsyncDisposable
             profile.Arguments,
             workingDirectory,
             TimeSpan.FromSeconds(2),
-            profile.EnvironmentOverrides));
+            profile.EnvironmentOverrides,
+            workspacePath));
         connection.StateChanged += Connection_StateChanged;
         safePaste = new TerminalSafePasteController(pasteConfirmation);
         hyperlinkActivation = new TerminalHyperlinkActivationService(workingDirectory);

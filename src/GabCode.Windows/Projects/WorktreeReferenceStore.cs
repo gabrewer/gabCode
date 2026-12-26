@@ -47,12 +47,16 @@ internal sealed record WorktreeReferenceCollection(IReadOnlyList<string> Markdow
 
 internal sealed record WorktreeReferenceMutation<T>(T Reference, bool Changed);
 
+internal sealed class WorktreeReferenceContextUnavailableException : InvalidOperationException { }
+
 internal sealed class WorktreeReferenceStore
 {
     private readonly string path;
+    private readonly Func<bool>? contextIsLive;
 
-    internal WorktreeReferenceStore(string? path = null)
+    internal WorktreeReferenceStore(string? path = null, Func<bool>? contextIsLive = null)
     {
+        this.contextIsLive = contextIsLive;
         this.path = path ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "gabCode",
@@ -184,6 +188,7 @@ internal sealed class WorktreeReferenceStore
         try
         {
             File.WriteAllText(temporaryPath, JsonSerializer.Serialize(references));
+            RequireLiveContext();
             File.Move(temporaryPath, path, overwrite: true);
         }
         finally
@@ -210,12 +215,18 @@ internal sealed class WorktreeReferenceStore
             }
             if (!acquired) throw new IOException("Timed out while saving worktree references.");
             cancellationToken.ThrowIfCancellationRequested();
+            RequireLiveContext();
             return action();
         }
         finally
         {
             if (acquired) mutex.ReleaseMutex();
         }
+    }
+
+    private void RequireLiveContext()
+    {
+        if (contextIsLive?.Invoke() == false) throw new WorktreeReferenceContextUnavailableException();
     }
 
     private static string Key(string workspacePath, string worktreePath)
