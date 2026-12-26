@@ -24,7 +24,7 @@ If this file appears to redefine a canonical workflow or product decision, defer
 | Internal runtime boundary | No companion sidecar, cross-platform core or general client/core protocol; the embedded diff viewer has only a restricted, validated native-host message seam |
 | External authorities | Installed `git`, authenticated read-only `gh`, and the filesystem |
 | Terminal model | Ordinary user-controlled shells; gabCode does not interpret Pi output or manage Pi sessions |
-| Repository state | Real Windows and macOS build/test surfaces exist; native data foundations and conformance fixtures require later approved increments |
+| Repository state | Windows builds and tests from `GabCode.slnx`; macOS uses `src/GabCode.MacOS/gabCode.xcodeproj`. Language-neutral examples live in `tests/fixtures/`. See the [development README](../../README.md#native-clients) for platform-specific commands. These surfaces do not establish feature completeness or parity. |
 
 The initial PRD remains authoritative for detailed behavior, non-goals, technology choices, and milestone content. Generated skills should reference it rather than copying it wholesale.
 
@@ -56,7 +56,7 @@ Windows and macOS implementation must be planned as separate platform increments
 
 Shared artifact delivery follows **Shared-first synchronization for native platform work** in `TEAM-ORCHESTRATION.md`: land the PRD, fixtures, related shared configuration and (only for the approved diff-viewer exception) shared viewer code/assets together through a reviewed mainline PR, then have each platform agent rebase onto updated mainline and validate its own consumers. Agents track availability and synchronization in the parent issue; the user should not need fixture-only branches, manual SHA distribution, or routine cherry-picks.
 
-Because this is a greenfield repository, plans must inspect the repository before naming project paths or commands. If a workstream has no real build surface, its first task should establish and verify one. Do not create downstream verification scripts against hypothetical projects.
+Inspect the current worktree before naming project paths or commands. Reuse the existing native build and test surfaces. If a new workstream has no real build surface, its first task should establish and verify one before any downstream verification scripts depend on it.
 
 Terminal-control feasibility, licensing, packaging, lifecycle cleanup, input behavior, and accessibility are evidence-bearing risks from the PRD. The planning workflow should expose those risks without turning this profile into a second implementation specification.
 
@@ -67,11 +67,11 @@ Generate the two primary Pi prompts described by the orchestration documents:
 | Prompt | gabCode specialization |
 | --- | --- |
 | `/pm-agent` | Reads the initial PRD and this profile, identifies the target workstream/platform, and creates a buildable plan using the repository-configured `github-issues` state backend |
-| `/team-lead` | Its invocation approves and executes the identified plan using the canonical quality gates; it loads only the worker skills relevant to its workstream and does not request a second approval confirmation |
+| `/team-lead` | Owns sprint execution and quality gates; runs in-session when invoked directly, or under `/sprint <issue-number>` for managed continuation and isolated workers. Either invocation approves the identified plan without a second approval. |
 
 Do not create separate user-facing prompts for testing, building, destroying, reviewing, or committing. Those are internal worker phases. Add an optional utility prompt only after its distinct purpose is reviewed.
 
-Approved utility: `/pull-request [issue-or-pr-number]` publishes committed feature-branch HEAD and creates/updates its PR, then coordinates `destroyer` and `review-agent` internally to post a full review and linked sprint findings. It does not commit local changes, implement fixes, merge, or close issues. Planning remains with `/pm-agent`; implementation and remediation remain with `/team-lead`. Its coordinator route is `openai-codex/gpt-6-luna` with `high` thinking; worker routing follows `.pi/skill-models.json`. See `.pi/prompts/pull-request.md` and `.pi/skill-models.json`.
+Approved utility: [`/pull-request [issue-or-pr-number]`](../../.pi/prompts/pull-request.md). No argument or an issue number publishes committed feature-branch HEAD; an explicit open PR number reviews it as published. The coordinator owns applicable adversarial evidence and posting; `review-agent` reviews in fresh context. Planning remains with `/pm-agent`; implementation and remediation remain with `/team-lead`. See `TOOL-PI.md` and `.pi/skill-models.json` for routing.
 
 ## Worker skill specialization
 

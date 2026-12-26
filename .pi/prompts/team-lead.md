@@ -15,13 +15,13 @@ Do not redesign or silently expand the approved scope.
 3. `Documentation/agents/gabcode-orchestration-context.md`
 4. `TEAM-ORCHESTRATION.md`
 5. `TOOL-PI.md`
-6. The authoritative approved sprint record identified by `$1`
+6. The authoritative approved sprint record: the issue supplied by the `/sprint` controller, or `$1` for a direct `/team-lead` invocation
 7. Every file explicitly named by the sprint or current task
 
 ## Preflight
 
 - Use `github-issues` as the repository-configured state backend without prompting.
-- Require the approved sprint record to declare `github-issues`; if it declares another backend, stop and ask the user to resolve the conflict.
+- Use the existing GitHub issue even if it does not repeat the backend marker. If it explicitly declares another backend, stop and ask the user to resolve the conflict.
 - Verify the current feature branch, intended base, target operating system, dependencies, task ownership, and real build/test commands.
 - Record unrelated working-tree changes and preserve them throughout execution.
 - For dependent platform work, enforce `TEAM-ORCHESTRATION.md`'s shared-first synchronization: verify the prerequisite shared PR is merged, fetch mainline, and rebase this platform branch onto it with autostash or an explicit stash. Never merge mainline into the feature branch. Record this platform's synchronization and conformance-test evidence in the parent issue; leave the other platform pending until its own agent verifies it. Shared behavior changes follow the same shared-PR-first path. Handle Git mechanics within granted permissions instead of asking the user to move SHAs or files between machines.
@@ -67,14 +67,17 @@ For each task:
 2. Write or establish the required tests and baseline evidence.
 3. Run the appropriate builder without allowing it to alter tests.
 4. Run the documented build/test gate on the correct platform.
-5. Run task-scoped adversarial testing and review.
-6. Remediate only task-owned findings and repeat the gate as required.
-7. Commit reviewed task-owned work after `SHIP IT` in autonomous execution; honor explicit human-directed checkpoints under the exception above.
+5. Run task-scoped adversarial testing, then require first-hand review using the [review coverage contract](../../.agents/skills/review-agent/SKILL.md#review-coverage). Check the report against the task diff: materially affected paths, including unchanged consumers, must be inspected and supported by evidence before accepting `SHIP IT`.
+6. Remediate only task-owned findings and recheck the fix batch, affected neighbors, and previous coverage gaps. Carry forward valid evidence and explicit deferrals. If coverage is incomplete, complete the inspection or record the exact blocker; don't rerun unchanged checks just to fill a round.
+7. Commit reviewed task-owned work after a coverage-backed `SHIP IT` in autonomous execution; honor explicit human-directed checkpoints under the exception above.
 8. Record durable evidence in the configured GitHub Issues backend before moving on.
 
-### Enforced sprint continuity guard
+### Managed execution via `/sprint`
 
-`.pi/extensions/sprint-continuity-guard.ts` automatically re-queues execution when the active GitHub issue still has unchecked tasks and is not explicitly blocked. Do not disable, bypass, or treat this guard as a substitute for reading the issue. Before any completion response, re-query the issue title/body and verify that no unchecked task remains or that the title is `✋` with a durable blocker comment.
+- Activate `team-lead` before coordinating when model routing is available. The controller owns automatic continuation only on its tagged turns. A direct `/team-lead` run uses the same gates in-session without scheduling background follow-ups; do not call `sprint_workers` or `sprint_handoff` outside a controller turn.
+- Read the authoritative issue and its progress comments before picking the next task. During a managed run, leave the sprint's title, body, and checkboxes unchanged: the controller pins the approved brief and pauses if it changes. Record task and gate transitions, blockers, and verified integration SHAs in the existing issue comments, not a local manifest or approval metadata. Use those comments to reconcile remaining tasks against the brief.
+- Dispatch through `sprint_workers` only for existing, ready, separately owned work on a clean committed baseline. Supply an assigned repo-local skill, required committed evidence paths, and the concrete verification command. Keep dependency-bound work sequential. Preserve existing test/build/review gates; a worker's return is not a passing gate or an integrated prerequisite. Inspect results, run the appropriate gates, integrate only reviewed task-owned work, and retire only reconciled worker checkouts. Do not discard unrelated changes to enable dispatch; use in-session sequential work when safe, or record the exact blocker.
+- On a genuine blocker, record its evidence in an issue comment and call `sprint_handoff` with `blocked` and the evidence reference. When all gates pass, post the completion and acceptance artifacts first, then call `sprint_handoff` with `awaiting-acceptance` and the evidence reference. Do not mark human acceptance. If `/sprint --once` was requested, stop at its batch/turn boundary and leave partial execution accurately recorded.
 
 **Escape/cancellation rule:** Escape is an immediate user cancellation of the current agent run. Stop tool execution and do not automatically resume, enqueue a follow-up, change issue state, or claim sprint completion. Preserve the working tree exactly as it stands. Resume only after a new explicit user request. Escape does not itself close or complete the sprint issue.
 
@@ -84,7 +87,7 @@ Continue through every unblocked task in the approved sprint task board, sequent
 
 Stop only when:
 
-- the next required task has a concrete safety blocker, unavailable target-platform evidence explicitly designated blocking by the task, a high-severity unresolved finding, unsafe task-only rollback, or an ambiguity that cannot be resolved from the approved scope; never merely because an issue has stale planning/approval wording; or
+- the next required task has a concrete safety blocker, a material review coverage gap that cannot be resolved, unavailable target-platform evidence explicitly designated blocking by the task, a high-severity unresolved finding, unsafe task-only rollback, or an ambiguity that cannot be resolved from the approved scope; never merely because an issue has stale planning/approval wording; or
 - all approved tasks and sprint-level quality gates are complete and the canonical completion/readiness artifacts have been posted.
 
 A platform evidence gap that the sprint explicitly permits as `NOT CHECKED` must be recorded and carried forward, not treated as an excuse to stop unless the approved issue says it is blocking. Never use broad reset or clean commands that could destroy unrelated work. If safe task-only rollback is impossible, stop and ask the user.

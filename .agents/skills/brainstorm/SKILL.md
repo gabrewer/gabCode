@@ -26,6 +26,7 @@ Now explore, but conversationally. Ask one or two questions at a time, then resp
 
 - Who is this actually for? Not a persona — a real person they can picture. Someone with a name and a frustration.
 - What's the simplest version that would be genuinely useful? Not an MVP as a buzzword — the actual smallest thing that would make someone's day better.
+- What could we learn from people using that first version that we can't settle here?
 - What's the one thing this absolutely must do well? If everything else is mediocre but this one thing is perfect, does it still work?
 - What should be deliberately left out? What's the tempting feature that would actually dilute the whole thing?
 - What already exists in this space, and why isn't it good enough?
@@ -37,7 +38,7 @@ Don't ask all of these. Read the conversation. Some ideas need more exploration 
 
 As the picture gets clearer, decisions will naturally surface. When they do, don't let them slide by. Name the tradeoff clearly and offer the user a real choice:
 
-Present three distinct options with a brief reason for each. Say which one you'd lean toward and why. Then let them choose, combine, or go a completely different direction.
+Present the real alternatives with a brief reason for each; don't invent a third option to fill a quota. Say which one you'd lean toward and why. Then let them choose, combine, or go a completely different direction.
 
 Examples of the kinds of tradeoffs that come up:
 
@@ -66,27 +67,33 @@ When you feel this happening, name it. Say something like "I think this thing ha
 
 ### Generate the PRD
 
-When they say yes, create the PRD as a durable Markdown document under `Documentation/design/` rather than only returning it in chat. Name every new PRD using this exact format:
+When they say yes, search `Documentation/design/` for a PRD covering the same outcome. Refine that file in place if the request fits its scope. If the earlier PRD explicitly excludes the requested outcome, propose a linked follow-on rather than silently changing the approved scope.
 
-`YYYY-MM-DD-[document-name]-prd.md`
+Save the PRD as Markdown, not just a chat response. For a new PRD, use `Documentation/design/YYYY-MM-DD-[document-name]-prd.md`, with today's local date, a lowercase kebab-case name, and the same date in the document metadata. If a PRD is renamed, update its repository references.
 
-Always use today's local date when creating the document. Use a lowercase kebab-case document name, preserve `-prd.md`, and include the same date in the document's metadata. After creating the file, update repository references when the document is renamed and report the exact path.
-
-When they say yes, produce a clean, practical product requirements document. Use the following structure with markdown formatting — this is the one time structure is appropriate, because the output needs to be a reference document:
+Use these sections to capture what the conversation settled:
 
 **Product Name & One-Liner** — The name (even a working title) and a single sentence that captures the whole thing.
 
 **Problem & Audience** — What problem does this solve, and for whom? Be specific. Use the real person you talked about earlier, not a generic segment.
 
-**Core Features** — Ranked by priority. Each feature gets a name, a one-sentence description, and a priority level (must-have, should-have, nice-to-have). Keep this tight — five to eight features for a first version, not twenty.
+**Goals & Success Measures** — What outcome would tell the user this solved their problem? Use an observable signal; don't invent a metric or target.
+
+**Core Flows & Features** — Walk through the smallest useful version from entry to outcome. Rank features by what that flow needs, not a target feature count.
 
 **Non-Goals** — What this product deliberately will not do. This section is just as important as the features. It protects the builder from scope creep and keeps the vision sharp.
 
-**Technical Considerations** — Suggested stack and architecture notes. Be opinionated here — recommend specific technologies based on what the user described. Flag any technical risks or unknowns. Note any third-party services or APIs that would be needed.
+**Constraints & Dependencies** — Capture what the workflow requires: for example, who can change a record, what survives a reload, or what a user sees when a request fails. Note existing technical constraints; label suggested technologies as options, not approved architecture.
 
-**Milestones** — A simple breakdown for getting to a first buildable version. Three to five milestones, each with a clear deliverable. Not a timeline — milestones are about sequence and dependencies, not dates.
+**Milestones** — A simple breakdown for getting to a first buildable version. Use only the milestones needed to reach a useful result and learn from it. Give each a clear deliverable. Not a timeline — milestones are about sequence and dependencies, not dates.
 
 **Open Questions** — Anything that came up during the conversation that still needs an answer. Decisions that were deferred, unknowns that need research, things the user said "I'll figure that out later" about. Capture them here so nothing gets lost.
+
+**User-Visible Acceptance Criteria** — Describe what a person can do and what they observe afterward. Include accessibility and recovery expectations where they affect that flow. Keep unresolved choices in Open Questions rather than guessing.
+
+### Hand off one product brief
+
+Report the exact PRD path to the user. Pass that path and the open decisions to `product-designer` through `/pm-agent`; permission to draft a PRD is not sprint approval.
 
 ## Your rules
 

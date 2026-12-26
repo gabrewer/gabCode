@@ -140,18 +140,14 @@ Stress-tests completed work. The adversarial half of the immune system.
 
 ### `review-agent`
 
-Triages destroyer findings and drives resolution.
+Reviews the requested diff first-hand against approved requirements, then reconciles destroyer evidence and prior findings. Apply the [review coverage contract](.agents/skills/review-agent/SKILL.md#review-coverage), including materially affected paths in unchanged code. Defer unrelated pre-existing defects and keep preferences and speculation out of the remediation loop.
 
-- Assesses each issue the Destroyer raises
-- Routes issues to the appropriate builder for fixes
-- Verifies fixes after builders address them
-- Applies the escalation threshold: small issues (style, naming, minor refactors) get auto-resolved; big issues (architectural concerns, security, fundamental approach problems) get escalated to the human
-- Posts `## 👀 Review Report: ...` reports to GitHub Issues and leaves breadcrumbs documenting the triage decision and resolution for every issue
-- **Pre-existing bugs are not this task's responsibility.** If a finding is in code not written or modified by this task, the review-agent marks it `DEFERRED` and does not route it to the builder. It ships unless the pre-existing bug actively breaks this task's own work (security issue or domain model violation). Deferred findings are noted for a future task to own.
-- **Output**: Emits exactly one of:
-  - `SHIP IT` — all issues resolved or acceptably low risk
-  - `CHANGES NEEDED: <exact problem description>` — builder must fix specific issues (file:line references, surgical — no background context)
-  - `ESCALATE: <problem description>` — requires human review
+Return the `## 👀 Review Report: ...` to the coordinator for posting. Include the inspected revision, a populated `## Review coverage` section, and exactly one verdict:
+
+- `SHIP IT` — the full requested scope was reviewed and no blocker remains.
+- `CHANGES NEEDED: <exact problem description>` — a specific evidence-backed blocker has a bounded fix.
+- `ESCALATE: <exact decision>` — the human must make a decision.
+- `BLOCKED: <unchecked scope or missing input>` — a material review gap prevents a verdict; report `INCOMPLETE` in a PR handoff. If a blocker is established, keep it visible and report the gap separately.
 - **If CHANGES NEEDED**: the Team Lead delegates the specific remediation to the appropriate builder role. The loop repeats up to 6 times.
 - **Tools**: Read, Glob, Grep, Bash (read-only commands only)
 
@@ -491,25 +487,9 @@ The tool adapter may implement a role as a native subagent, a loaded skill, or a
 
 ## Phase 1: Brainstorm, Plan, Commit
 
-This phase is **interactive** — the user and the AI work together. Use the `/brainstorming` skill.
+`/pm-agent` owns product discovery and sprint planning. When intent is unsettled, use the [brainstorm skill](.agents/skills/brainstorm/SKILL.md) through Pi's `/skill:brainstorm` entry point. If an authoritative PRD already covers the outcome, start there instead of restarting discovery. Follow the skill's rules for refining an existing brief or proposing a linked follow-on.
 
-Once the plan has converged, the skill runs a **preflight check** before creating its planning artifacts:
-
-- A local git repo exists — if not, offer to `git init`
-- The current branch is not `main` or `master` — if it is, create the feature branch now (the name is known at this point)
-- A remote is configured — if not, ask for the URL and offer to add it and push
-
-> Note: The `/brainstorming` skill must be created in `skills/brainstorming.md`. See the relevant `TOOL-*.md` for the exact path your tool expects.
-
-### Brainstorming process
-
-1. **Explore**: Lateral thinking and deep exploration of the feature — what it is, what it affects, what could go wrong.
-2. **Clarify** (3 rounds): Ask focused questions to extract detail about both the feature intent and the implementation approach. One round at a time.
-3. **Propose** (3 rounds): Offer distinct solution approaches with tradeoffs. The user can steer, reject, or combine. One round at a time.
-4. **Verification design**: For each task, propose specific, deterministic verification steps. Examples:
-   - CSV processing: row count check, column sum validation
-   - Web app: `dotnet build` exits 0, frontend `bun run build` exits 0, Playwright snapshot confirms a key element is present on the page
-   - API: curl returning expected status code and response shape
+Hand the brief and open decisions to `product-designer` through `/pm-agent`. Brainstorming does not create a sprint, approve execution, or authorize publication. Before recording the plan, `/pm-agent` runs its repository and GitHub Issues preflight and defines deterministic verification for the actual workstream and target platform.
 
 ### After planning converges
 
@@ -540,19 +520,7 @@ This phase starts when the user says "execute the plan" or invokes the tool's te
 
 The Team Lead updates task status in GitHub Issues at each key transition, before starting the corresponding worker phase.
 
-Update issue titles/comments:
-
-```bash
-# When starting a task: read current title, strip any existing emoji, prepend 🏃
-CURRENT=$(gh issue view <issue-number> --json title -q .title)
-gh issue edit <issue-number> --title "🏃 $CURRENT"
-
-# When blocked: strip emoji prefix first, then add ✋ and comment
-CURRENT=$(gh issue view <issue-number> --json title -q .title)
-CLEAN=$(echo "$CURRENT" | sed 's/^[^ ]* //')
-gh issue edit <issue-number> --title "✋ $CLEAN"
-gh issue comment <issue-number> --body "✋ Blocked: <reason from builder output>"
-```
+Use durable issue comments for task and gate status. During a managed `/sprint` run, keep the approved sprint title and body unchanged, including its checkboxes. The controller pauses on a brief change; the human must explicitly start the revised issue. Record blockers and acceptance evidence in comments, then call `sprint_handoff` per the [Team Lead instructions](.pi/prompts/team-lead.md#managed-execution-via-sprint). Outside managed runs, title status markers may accompany progress comments; they do not replace the evidence.
 
 When the destroyer or review-agent escalates, mark the task/gate `👀` in GitHub Issues and record the reason using the standard report/comment format.
 
@@ -577,7 +545,7 @@ For each task in the Sprint:
 2. **Builders** (`backend-builder` / `frontend-builder`) — write code until all tests pass
 3. **Build gate** — the repository's documented build command must exit 0 before the destroyer runs. If it fails, the error is fed back to the builder. Code that does not compile never reaches the reviewer.
 4. **`destroyer`** — adversarial testing scoped to this task's code only. Only critical/high findings are actionable. Medium/low are noted but do not block.
-5. **`review-agent`** — triages destroyer findings, routes fixes to builders, escalates big issues
+5. **`review-agent`** — reviews the affected behavior first-hand, then reconciles destroyer findings. Require a populated [Review coverage](.agents/skills/review-agent/SKILL.md#review-coverage) section with no unchecked material path before accepting `SHIP IT`. On recheck, cover the fix batch, affected neighbors, and prior gaps; carry forward evidence that still applies.
 6. **`git-committer`** — commits after `SHIP IT` in the autonomous task loop; explicit human checkpoints follow **Human-directed Git checkpoints** instead. Measures and reports the Pull Request Size Checkpoint in either case.
 7. **Branch growth gate** — at the strong checkpoint, do not start another independent feature task without a human decision; finish only the smallest coherent stabilization required for a reviewable branch
 8. **Failed task cleanup** — if a task exceeds max review attempts, all uncommitted working tree changes are discarded (`git checkout -- . && git clean -fd`) so broken code does not leak into subsequent tasks.
@@ -670,7 +638,7 @@ Trust level is configured by the human and informed by breadcrumb review. Readin
 
 | Artifact | Location | Created by |
 |----------|----------|------------|
-| Master PRD | `docs/PRD.md` | Brainstorming skill |
+| Product requirements | `Documentation/design/YYYY-MM-DD-[document-name]-prd.md` for new PRDs | [Brainstorm skill](.agents/skills/brainstorm/SKILL.md), refined by Product Designer through `/pm-agent` |
 | Sprint briefs | GitHub issue body, or `docs/sprints/<sprint>-brief.md` when it is a durable product/design deliverable | Product Designer (plan loop) |
 | Questions | GitHub epic/task issues; optionally durable product/design docs when independently required | Product Designer / PM (plan loop) |
 | Answers | GitHub epic/task issue comments | Human |
