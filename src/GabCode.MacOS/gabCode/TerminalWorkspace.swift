@@ -19,11 +19,12 @@ final class TerminalWorkspace {
 
     init(
         workingDirectory: URL,
+        bindingWorkspace: URL? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         font: NSFont = NSFont.monospacedSystemFont(ofSize: TerminalFontSelection.defaultPointSize, weight: .regular)
     ) {
-        terminal1 = TerminalSession(workingDirectory: workingDirectory, environment: environment, font: font)
-        terminal2 = TerminalSession(workingDirectory: workingDirectory, environment: environment, font: font)
+        terminal1 = TerminalSession(workingDirectory: workingDirectory, bindingWorkspace: bindingWorkspace, environment: environment, font: font)
+        terminal2 = TerminalSession(workingDirectory: workingDirectory, bindingWorkspace: bindingWorkspace, environment: environment, font: font)
     }
 
     init(terminal1: TerminalSession, terminal2: TerminalSession) {

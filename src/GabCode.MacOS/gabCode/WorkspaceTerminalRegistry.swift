@@ -29,7 +29,7 @@ final class WorkspaceTerminalRegistry: ObservableObject {
         Array(presentationsByPath.values)
     }
 
-    func presentation(for path: URL) -> TerminalWorkspacePresentation {
+    func presentation(for path: URL, bindingWorkspace: URL? = nil) -> TerminalWorkspacePresentation {
         let normalizedPath = path.standardizedFileURL
         if let presentation = presentationsByPath[normalizedPath] {
             return presentation
@@ -37,6 +37,7 @@ final class WorkspaceTerminalRegistry: ObservableObject {
         let presentation = TerminalWorkspacePresentation(
             workspace: TerminalWorkspace(
                 workingDirectory: normalizedPath,
+                bindingWorkspace: bindingWorkspace,
                 environment: environment,
                 font: font
             ),
@@ -51,8 +52,8 @@ final class WorkspaceTerminalRegistry: ObservableObject {
     }
 
     @discardableResult
-    func ensureStarted(for path: URL) async -> TerminalWorkspacePresentation? {
-        let presentation = presentation(for: path)
+    func ensureStarted(for path: URL, bindingWorkspace: URL? = nil) async -> TerminalWorkspacePresentation? {
+        let presentation = presentation(for: path, bindingWorkspace: bindingWorkspace)
         await presentation.start()
         return presentation
     }

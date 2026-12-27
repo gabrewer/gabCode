@@ -5,6 +5,7 @@ import SwiftUI
 struct WorkspaceTerminalStackView: View {
     @ObservedObject var registry: WorkspaceTerminalRegistry
     let selectedPath: URL
+    var bindingWorkspace: URL? = nil
 
     var body: some View {
         ZStack {
@@ -19,7 +20,7 @@ struct WorkspaceTerminalStackView: View {
             }
         }
         .task(id: selectedPath.standardizedFileURL.path) {
-            guard let presentation = await registry.ensureStarted(for: selectedPath) else { return }
+            guard let presentation = await registry.ensureStarted(for: selectedPath, bindingWorkspace: bindingWorkspace) else { return }
             await Task.yield()
             presentation.focusMainTerminal()
         }

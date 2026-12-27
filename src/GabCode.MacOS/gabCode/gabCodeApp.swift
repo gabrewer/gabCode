@@ -8,6 +8,26 @@
 import SwiftUI
 
 @main
+struct GabCodeMain {
+    @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first == "--mcp-worktree-references" {
+            guard CommandLine.arguments.count == 2 else { exit(64) }
+            let environment = ProcessInfo.processInfo.environment
+            let store: WorktreeReferenceStore
+            if let root = WorktreeMcpBinding.testRoot(environment),
+               let defaults = UserDefaults(suiteName: "gabCode.McpTest.\(root.lastPathComponent)") {
+                store = WorktreeReferenceStore(defaults: defaults, storageFileURL: root.appendingPathComponent("references.json"))
+            } else {
+                store = WorktreeReferenceStore()
+            }
+            let binding = WorktreeMcpBinding.connection(environment: environment)
+            let server = WorktreeMcpServer(store: store, resolveContext: binding.resolve)
+            exit(server.runStdio(terminalIsLive: binding.live))
+        }
+        gabCodeApp.main()
+    }
+}
+
 struct gabCodeApp: App {
     @NSApplicationDelegateAdaptor(GabCodeAppDelegate.self) private var appDelegate
     @StateObject private var fontPreference: TerminalFontPreferenceStore
@@ -28,6 +48,10 @@ struct gabCodeApp: App {
         .defaultSize(width: WorkspaceWindowLayout.defaultWidth, height: WorkspaceWindowLayout.defaultHeight)
         .commands {
             TerminalWorkspaceCommands()
+        }
+
+        Window("MCP Setup", id: "mcp-setup") {
+            WorktreeMcpSetupView()
         }
 
         Settings {

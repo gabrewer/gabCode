@@ -76,16 +76,41 @@ final class WorktreeReferenceStoreTests: XCTestCase {
         XCTAssertEqual(firstWindowStore.references(for: workspace, worktreeURL: secondWorktree).issue, secondIssue)
     }
 
-    func testMalformedStoredDataRecoversToEmptyAndRepairsItsPreferenceKey() throws {
+    func testUnreadableStoredDataIsNotDestroyedOnInitializationOrMutation() throws {
         let defaults = makeIsolatedDefaults()
         let workspace = URL(fileURLWithPath: "/tmp/project.gabcode-workspace")
         let worktree = URL(fileURLWithPath: "/tmp/project/wt/feature", isDirectory: true)
-        defaults.set("not an association dictionary", forKey: WorktreeReferenceStore.storageKey)
+        let original = Data("not valid association JSON".utf8)
+        defaults.set(original, forKey: WorktreeReferenceStore.storageKey)
 
         let store = WorktreeReferenceStore(defaults: defaults)
+        XCTAssertEqual(defaults.data(forKey: WorktreeReferenceStore.storageKey), original)
+        let markdown = try makeMarkdownFile(named: "valid.md")
+        XCTAssertFalse(store.setMarkdownURL(markdown, for: workspace, worktreeURL: worktree))
+        XCTAssertEqual(defaults.data(forKey: WorktreeReferenceStore.storageKey), original)
+    }
 
-        XCTAssertEqual(store.references(for: workspace, worktreeURL: worktree), .empty)
-        XCTAssertNil(defaults.object(forKey: WorktreeReferenceStore.storageKey))
+    func testLegacyMissingMarkdownAndIssueSurviveRestartAndConfirmedCleanupIsScoped() throws {
+        let defaults = makeIsolatedDefaults()
+        let workspace = URL(fileURLWithPath: "/tmp/project.gabcode-workspace")
+        let otherWorkspace = URL(fileURLWithPath: "/tmp/other.gabcode-workspace")
+        let worktree = URL(fileURLWithPath: "/tmp/project/wt/feature", isDirectory: true)
+        let missing = URL(fileURLWithPath: "/tmp/missing reference ü.md")
+        let issue = "https://github.com/owner/repository/issues/7"
+        let records: [[String: String]] = [workspace, otherWorkspace].map {
+            ["workspacePath": $0.path, "worktreePath": worktree.path,
+             "markdownPath": missing.path, "issueURL": issue]
+        }
+        defaults.set(try JSONSerialization.data(withJSONObject: records), forKey: WorktreeReferenceStore.storageKey)
+        let store = WorktreeReferenceStore(defaults: defaults)
+        let restarted = WorktreeReferenceStore(defaults: defaults)
+        XCTAssertEqual(restarted.references(for: workspace, worktreeURL: worktree).markdownURL, missing)
+        XCTAssertEqual(restarted.references(for: workspace, worktreeURL: worktree).issue?.url.absoluteString, issue)
+        store.removeConfirmedWorktrees([worktree], for: workspace)
+        let afterCleanup = WorktreeReferenceStore(defaults: defaults)
+        XCTAssertEqual(afterCleanup.references(for: workspace, worktreeURL: worktree), .empty)
+        XCTAssertEqual(afterCleanup.references(for: otherWorkspace, worktreeURL: worktree).markdownURL, missing)
+        XCTAssertEqual(afterCleanup.references(for: otherWorkspace, worktreeURL: worktree).issue?.url.absoluteString, issue)
     }
 
     func testMalformedPartialAssociationDoesNotBecomeAFabricatedFileReference() throws {
@@ -120,6 +145,36 @@ final class WorktreeReferenceStoreTests: XCTestCase {
         store.removeConfirmedWorktrees([removedWorktree], for: workspace)
         XCTAssertEqual(store.references(for: workspace, worktreeURL: removedWorktree), .empty)
         XCTAssertEqual(store.references(for: workspace, worktreeURL: retainedWorktree).markdownURL, retainedMarkdown.standardizedFileURL)
+    }
+
+    func testNativeCaseInsensitiveFileIdentityForAddAndRemoval() throws {
+        let defaults = makeIsolatedDefaults()
+        let store = WorktreeReferenceStore(defaults: defaults)
+        let file = try makeMarkdownFile(named: "MixedCase.md")
+        let alternate = file.deletingLastPathComponent().appendingPathComponent("mixedcase.md")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: alternate.path), "Requires a case-insensitive test volume")
+        let workspace = file.deletingLastPathComponent().appendingPathComponent("workspace")
+        let tree = file.deletingLastPathComponent()
+        XCTAssertEqual(try store.addReference(kind: .markdown, value: file.path, for: workspace, worktreeURL: tree), .added)
+        XCTAssertEqual(try store.addReference(kind: .markdown, value: alternate.path, for: workspace, worktreeURL: tree), .alreadyAttached)
+        XCTAssertEqual(try store.removeReference(kind: .markdown, value: alternate.path, for: workspace, worktreeURL: tree), .removed)
+        XCTAssertTrue(store.references(for: workspace, worktreeURL: tree).markdownURLs.isEmpty)
+    }
+
+    func testFileBackedStorePersistsAndReportsCorruptReadWithoutOverwriting() throws {
+        let defaults = makeIsolatedDefaults()
+        let file = try makeMarkdownFile(named: "file-backed.md")
+        let directory = file.deletingLastPathComponent()
+        let storage = directory.appendingPathComponent("references.json")
+        let store = WorktreeReferenceStore(defaults: defaults, storageFileURL: storage)
+        XCTAssertEqual(try store.addReference(kind: .markdown, value: file.path, for: directory, worktreeURL: directory), .added)
+        let second = WorktreeReferenceStore(defaults: defaults, storageFileURL: storage)
+        XCTAssertEqual(try second.strictReferences(for: directory, worktreeURL: directory).markdownURLs, [file])
+        let corrupt = Data("{broken".utf8)
+        try corrupt.write(to: storage)
+        XCTAssertThrowsError(try second.strictReferences(for: directory, worktreeURL: directory))
+        XCTAssertThrowsError(try second.addReference(kind: .markdown, value: file.path, for: directory, worktreeURL: directory))
+        XCTAssertEqual(try Data(contentsOf: storage), corrupt)
     }
 
     private func makeIsolatedDefaults() -> UserDefaults {

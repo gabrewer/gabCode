@@ -222,7 +222,7 @@ final class gabCodeUITests: XCTestCase {
         XCTAssertTrue(terminalPath.waitForExistence(timeout: 8))
         let issueMenu = app.menuButtons["issue-reference"]
         XCTAssertTrue(issueMenu.waitForExistence(timeout: 5))
-        XCTAssertEqual(issueMenu.title, "GitHub issue reference")
+        XCTAssertEqual(issueMenu.title, "GitHub issue references")
         issueMenu.click()
         XCTAssertTrue(app.menuItems["Add issue…"].waitForExistence(timeout: 3))
         app.menuItems["Add issue…"].click()
@@ -231,12 +231,60 @@ final class gabCodeUITests: XCTestCase {
         issueURL.typeText("https://github.com/gabrewer/gabCode/issues/92?source=ui")
         app.buttons["Add"].click()
 
-        let canonicalIssue = expectation(
-            for: NSPredicate(format: "title == %@", "gabrewer/gabCode#92"),
-            evaluatedWith: issueMenu
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [canonicalIssue], timeout: 5), .completed)
+        issueMenu.click()
+        XCTAssertTrue(app.menuItems["gabrewer/gabCode#92"].waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
         XCTAssertEqual(terminalPath.value as? String, fixture.primary.path)
+    }
+
+    @MainActor
+    func testFileMenuOpensCopyableMcpSetup() throws {
+        app.launch()
+        XCTAssertTrue(app.buttons["open-workspace"].waitForExistence(timeout: 5))
+        let file = app.menuBars.menuBarItems["File"]
+        XCTAssertTrue(file.exists)
+        file.click()
+        let setup = file.menuItems["MCP Setup…"]
+        XCTAssertTrue(setup.waitForExistence(timeout: 3))
+        setup.click()
+        let window = app.windows["MCP Setup"]
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        XCTAssertTrue(window.buttons["Copy GitHub Copilot CLI MCP setup command"].exists)
+        XCTAssertTrue(window.buttons["Copy Claude Code MCP setup command"].exists)
+        XCTAssertTrue(window.buttons["Copy Pi MCP setup command"].exists)
+        window.buttons["Done"].click()
+        XCTAssertFalse(window.exists)
+    }
+
+    @MainActor
+    func testReferencesRefreshWhileIssueEntryRetainsInputAndFocus() throws {
+        let fixture = try makeWorkspaceFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let isolated = fixture.root.appendingPathComponent("isolated-mcp", isDirectory: true)
+        try FileManager.default.createDirectory(at: isolated, withIntermediateDirectories: true)
+        app.launchEnvironment["GABCODE_UI_TEST_MCP_DIRECTORY"] = isolated.path
+        app.launchArguments.append(fixture.descriptor.path)
+        app.launch()
+        XCTAssertTrue(app.staticTexts["terminal-directory-path"].waitForExistence(timeout: 10))
+        let issueMenu = app.menuButtons["issue-reference"]
+        XCTAssertTrue(issueMenu.waitForExistence(timeout: 5))
+        issueMenu.click()
+        app.menuItems["Add issue…"].click()
+        let entry = app.textFields["GitHub issue URL"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 3))
+        entry.typeText("https://github.com/alpha/repo/issues/7")
+        let payload: [[String: Any]] = [["workspacePath": fixture.descriptor.path, "worktreePath": fixture.primary.path,
+                                        "markdownPaths": [], "issueURLs": ["https://github.com/beta/repo/issues/9"]]]
+        try JSONSerialization.data(withJSONObject: payload).write(to: isolated.appendingPathComponent("references.json"), options: .atomic)
+        sleep(3)
+        XCTAssertTrue(entry.exists)
+        XCTAssertTrue((entry.value as? String)?.contains("alpha/repo/issues/7") == true)
+        entry.typeText("1")
+        XCTAssertTrue((entry.value as? String)?.contains("alpha/repo/issues/71") == true, "The input must remain focused")
+        app.buttons["Cancel"].click()
+        issueMenu.click()
+        XCTAssertTrue(app.menuItems["beta/repo#9"].waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
     }
 
     @MainActor

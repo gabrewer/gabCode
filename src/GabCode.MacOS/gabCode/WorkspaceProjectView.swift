@@ -5,6 +5,7 @@ extension Notification.Name {
     static let gabCodeOpenWorkspace = Notification.Name("gabCode.openWorkspace")
     static let gabCodeCreateWorkspace = Notification.Name("gabCode.createWorkspace")
     static let gabCodeRefreshWorktrees = Notification.Name("gabCode.refreshWorktrees")
+    static let gabCodeReferencesChanged = Notification.Name("gabCode.referencesChanged")
 }
 
 @MainActor
@@ -88,18 +89,14 @@ struct WorkspaceProjectView: View {
                                 .accessibilityLabel("Orphaned terminal. Git worktree unavailable.")
                         }
                         let activePath = selectedWorktreePath ?? descriptor.resolvedFolder
-                        if isRecognizedWorktree(activePath) {
-                            WorktreeReferencesBar(
-                                references: currentReferences(for: activePath),
-                                onChooseMarkdown: { chooseMarkdown(for: activePath) },
-                                onReplaceMarkdown: { chooseMarkdown(for: activePath) },
-                                onOpenMarkdown: { openMarkdownReference(for: activePath) },
-                                onRemoveMarkdown: { removeMarkdownReference(for: activePath) },
-                                onAddIssue: { presentIssueAssignment(for: activePath) },
-                                onReplaceIssue: { presentIssueAssignment(for: activePath) },
-                                onOpenIssue: { openIssueReference(for: activePath) },
-                                onRemoveIssue: { removeIssueReference(for: activePath) }
+                        if isRecognizedWorktree(activePath), let workspace = controller.activeDescriptorURL {
+                            ObservedWorktreeReferencesBar(
+                                store: referenceStore, workspace: workspace, worktree: activePath,
+                                onChooseMarkdown: { chooseMarkdown(for: activePath, workspace: workspace) },
+                                onAddIssue: { presentIssueAssignment(for: activePath, workspace: workspace) },
+                                onCommand: { performReferenceCommand($0, for: activePath, workspace: workspace) }
                             )
+                            .id([workspace, activePath])
                         } else {
                             Text("References unavailable — Git no longer recognizes this worktree.")
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -111,7 +108,8 @@ struct WorkspaceProjectView: View {
                         } else {
                             WorkspaceTerminalStackView(
                                 registry: terminalRegistry,
-                                selectedPath: activePath
+                                selectedPath: activePath,
+                                bindingWorkspace: isRecognizedWorktree(activePath) ? controller.activeDescriptorURL : nil
                             )
                         }
                     }
@@ -169,13 +167,12 @@ struct WorkspaceProjectView: View {
         }
         .sheet(item: $issueAssignmentPresentation) { presentation in
             GitHubIssueEntrySheet { issue in
-                guard isActiveRecognizedWorktree(workspace: presentation.workspace, path: presentation.path) else {
-                    showAlert(title: "Worktree Unavailable", message: "Git no longer recognizes this worktree. The issue reference was not saved.")
-                    return
-                }
-                WorktreeReferenceStore(defaults: controller.preference.defaults)
-                    .setIssue(issue, for: presentation.workspace, worktreeURL: presentation.path)
-                referenceRevision += 1
+                guard isActiveRecognizedWorktree(workspace: presentation.workspace, path: presentation.path) else { return false }
+                do {
+                    _ = try referenceStore.addReference(kind: .issue, value: issue.url.absoluteString, for: presentation.workspace, worktreeURL: presentation.path)
+                    referencesDidChange()
+                    return true
+                } catch { return false }
             }
         }
         .sheet(item: $creationPresentation) { presentation in
@@ -827,39 +824,62 @@ struct WorkspaceProjectView: View {
     }
 
     private var referenceStore: WorktreeReferenceStore {
-        WorktreeReferenceStore(defaults: controller.preference.defaults)
+        let isolatedFile = WorktreeMcpBinding.testRoot(ProcessInfo.processInfo.environment)?.appendingPathComponent("references.json")
+        return WorktreeReferenceStore(defaults: controller.preference.defaults, storageFileURL: isolatedFile)
     }
 
-    private func currentReferences(for path: URL) -> WorktreeReferences {
+    private func currentReferences(for path: URL, workspace: URL) -> WorktreeReferences {
         _ = referenceRevision
-        guard let workspace = controller.preference.lastWorkspaceURL else { return .empty }
         return referenceStore.references(for: workspace, worktreeURL: path)
+    }
+
+    private func referencesDidChange() {
+        referenceRevision += 1
+        NotificationCenter.default.post(name: .gabCodeReferencesChanged, object: nil)
     }
 
     @ViewBuilder
     private func referenceContextActions(for path: URL) -> some View {
-        let references = currentReferences(for: path)
-        if let markdown = references.markdownURL {
-            let missing = !WorktreeReferenceLauncher.isExistingMarkdownFile(markdown)
-            Button("Open Markdown") { openMarkdownReference(for: path) }
-                .disabled(missing)
-            Button(missing ? "Locate Markdown…" : "Replace Markdown…") { chooseMarkdown(for: path) }
-            Button("Remove Markdown", role: .destructive) { removeMarkdownReference(for: path) }
-        } else {
-            Button("Choose Markdown…") { chooseMarkdown(for: path) }
-        }
-        if references.issue != nil {
-            Button("Open GitHub Issue") { openIssueReference(for: path) }
-            Button("Replace GitHub Issue…") { presentIssueAssignment(for: path) }
-            Button("Remove GitHub Issue", role: .destructive) { removeIssueReference(for: path) }
-        } else {
-            Button("Add GitHub Issue…") { presentIssueAssignment(for: path) }
+        if let workspace = controller.activeDescriptorURL {
+            referenceContextActions(for: path, workspace: workspace)
         }
     }
 
-    private func chooseMarkdown(for path: URL) {
-        guard let workspace = controller.preference.lastWorkspaceURL?.standardizedFileURL,
-              isRecognizedWorktree(path),
+    @ViewBuilder
+    private func referenceContextActions(for path: URL, workspace: URL) -> some View {
+        let presentation = WorktreeReferencesPresentation(references: currentReferences(for: path, workspace: workspace))
+        Menu("Markdown references") {
+            ForEach(presentation.markdownItems, id: \.identity) { item in
+                Button(item.isMissing ? "\(item.label) — Missing" : item.label) {
+                    if let command = item.openCommand { performReferenceCommand(command, for: path, workspace: workspace) }
+                }.disabled(item.isMissing)
+            }
+            Button("Add Markdown…") { chooseMarkdown(for: path, workspace: workspace) }
+            if !presentation.markdownItems.isEmpty {
+                Menu("Detach Markdown") {
+                    ForEach(presentation.markdownItems, id: \.identity) { item in
+                        Button(item.label) { performReferenceCommand(item.detachCommand, for: path, workspace: workspace) }
+                    }
+                }
+            }
+        }
+        Menu("GitHub issue references") {
+            ForEach(presentation.issueItems, id: \.identity) { item in
+                Button(item.label) { if let command = item.openCommand { performReferenceCommand(command, for: path, workspace: workspace) } }
+            }
+            Button("Add issue…") { presentIssueAssignment(for: path, workspace: workspace) }
+            if !presentation.issueItems.isEmpty {
+                Menu("Detach issue") {
+                    ForEach(presentation.issueItems, id: \.identity) { item in
+                        Button(item.label) { performReferenceCommand(item.detachCommand, for: path, workspace: workspace) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func chooseMarkdown(for path: URL, workspace: URL) {
+        guard isActiveRecognizedWorktree(workspace: workspace, path: path),
               let window = NSApp.keyWindow ?? NSApp.windows.first else { return }
         let panel = NSOpenPanel()
         panel.title = "Choose Markdown File"
@@ -874,17 +894,17 @@ struct WorkspaceProjectView: View {
                 showAlert(title: "Worktree Unavailable", message: "Git no longer recognizes this worktree. The Markdown reference was not saved.")
                 return
             }
-            guard referenceStore.setMarkdownURL(url, for: workspace, worktreeURL: path) else {
-                showAlert(title: "Markdown File Unavailable", message: "Choose an existing regular .md or .markdown file.")
-                return
+            do {
+                _ = try referenceStore.addReference(kind: .markdown, value: url.path, for: workspace, worktreeURL: path)
+                referencesDidChange()
+            } catch {
+                showAlert(title: "Cannot Add Markdown", message: "Choose an existing Markdown file and check reference storage permissions.")
             }
-            referenceRevision += 1
         }
     }
 
-    private func presentIssueAssignment(for path: URL) {
-        guard let workspace = controller.preference.lastWorkspaceURL?.standardizedFileURL,
-              isRecognizedWorktree(path) else { return }
+    private func presentIssueAssignment(for path: URL, workspace: URL) {
+        guard isActiveRecognizedWorktree(workspace: workspace, path: path) else { return }
         issueAssignmentPresentation = IssueAssignmentPresentation(workspace: workspace, path: path.standardizedFileURL)
     }
 
@@ -893,34 +913,28 @@ struct WorkspaceProjectView: View {
     }
 
     private func isActiveRecognizedWorktree(workspace: URL, path: URL) -> Bool {
-        controller.preference.lastWorkspaceURL?.standardizedFileURL == workspace.standardizedFileURL
+        controller.activeDescriptorURL?.standardizedFileURL == workspace.standardizedFileURL
             && isRecognizedWorktree(path)
     }
 
-    private func removeMarkdownReference(for path: URL) {
-        guard let workspace = controller.preference.lastWorkspaceURL else { return }
-        referenceStore.removeMarkdown(for: workspace, worktreeURL: path)
-        referenceRevision += 1
-    }
-
-    private func removeIssueReference(for path: URL) {
-        guard let workspace = controller.preference.lastWorkspaceURL else { return }
-        referenceStore.removeIssue(for: workspace, worktreeURL: path)
-        referenceRevision += 1
-    }
-
-    private func openMarkdownReference(for path: URL) {
-        guard let reference = currentReferences(for: path).markdownURL else { return }
-        WorktreeReferenceLauncher.system.openMarkdown(reference) { error in
-            guard let error else { return }
-            Task { @MainActor in showAlert(title: "Cannot Open Markdown", message: error) }
-        }
-    }
-
-    private func openIssueReference(for path: URL) {
-        guard let issue = currentReferences(for: path).issue else { return }
-        if let error = WorktreeReferenceLauncher.system.openIssue(issue) {
-            showAlert(title: "Cannot Open Issue", message: error)
+    private func performReferenceCommand(_ command: WorktreeReferenceCommand, for path: URL, workspace: URL) {
+        guard isActiveRecognizedWorktree(workspace: workspace, path: path) else { return }
+        switch command {
+        case let .openMarkdown(url):
+            WorktreeReferenceLauncher.system.openMarkdown(url) { error in
+                guard let error else { return }
+                Task { @MainActor in showAlert(title: "Cannot Open Markdown", message: error) }
+            }
+        case let .openIssue(url):
+            guard let issue = GitHubIssueReference(urlString: url.absoluteString) else { return }
+            if let error = WorktreeReferenceLauncher.system.openIssue(issue) { showAlert(title: "Cannot Open Issue", message: error) }
+        case let .detachMarkdown(url), let .detachIssue(url):
+            let kind: WorktreeReferenceKind
+            switch command { case .detachMarkdown: kind = .markdown; default: kind = .issue }
+            do {
+                _ = try referenceStore.removeReference(kind: kind, value: kind == .markdown ? url.path : url.absoluteString, for: workspace, worktreeURL: path)
+                referencesDidChange()
+            } catch { showAlert(title: "Cannot Detach Reference", message: "The reference could not be saved. Check storage permissions and retry.") }
         }
     }
 
@@ -931,7 +945,7 @@ struct WorkspaceProjectView: View {
             review.deactivate()
             return
         }
-        terminalRegistry.presentation(for: path).reviewMainBranch = descriptor.mainBranch
+        presentation(for: path).reviewMainBranch = descriptor.mainBranch
         review.activate(worktree: path, mainBranch: descriptor.mainBranch)
         review.observeSelectedWorktree()
         review.requestRefresh()
@@ -957,11 +971,11 @@ struct WorkspaceProjectView: View {
     private func removeReferences(for path: URL) {
         guard let workspace = controller.preference.lastWorkspaceURL else { return }
         referenceStore.removeConfirmedWorktrees([path], for: workspace)
-        referenceRevision += 1
+        referencesDidChange()
     }
 
     private func presentation(for path: URL) -> TerminalWorkspacePresentation {
-        terminalRegistry.presentation(for: path)
+        terminalRegistry.presentation(for: path, bindingWorkspace: isRecognizedWorktree(path) ? controller.activeDescriptorURL : nil)
     }
 
     private var recoveryHeading: String {
