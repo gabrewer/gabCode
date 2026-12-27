@@ -14,9 +14,14 @@ public sealed class MultipleReferenceUiTests
     {
         const string executable = @"C:\Program Files\gabCode 📎\GabCode.Windows.exe";
         var examples = WorktreeMcpSetupDialog.Examples(executable);
-        Assert.Contains("command = \"C:\\\\Program Files\\\\gabCode 📎\\\\GabCode.Windows.exe\"", examples[0].Configuration);
-        Assert.Contains("env_vars = [\"GABCODE_MCP_BINDING\"]", examples[0].Configuration);
-        using var json = JsonDocument.Parse(examples[1].Configuration);
+        Assert.Contains("pi mcp add gabcode -- 'C:\\Program Files\\gabCode 📎\\GabCode.Windows.exe' --mcp-stdio", examples[0].Configuration);
+        Assert.Contains("/mcp → gabcode → Reconnect", examples[0].Configuration);
+        Assert.Contains("copilot mcp add gabcode", examples[1].Configuration);
+        Assert.Contains("'GABCODE_MCP_BINDING=${GABCODE_MCP_BINDING}'", examples[1].Configuration);
+        Assert.DoesNotContain(examples, example => example.Label.Contains("VS Code", StringComparison.Ordinal));
+        Assert.Contains("command = \"C:\\\\Program Files\\\\gabCode 📎\\\\GabCode.Windows.exe\"", examples[2].Configuration);
+        Assert.Contains("env_vars = [\"GABCODE_MCP_BINDING\"]", examples[2].Configuration);
+        using var json = JsonDocument.Parse(examples[3].Configuration);
         var server = json.RootElement.GetProperty("mcpServers").GetProperty("gabcode");
         Assert.Equal(executable, server.GetProperty("command").GetString());
         Assert.Equal("--mcp-stdio", server.GetProperty("args")[0].GetString());
