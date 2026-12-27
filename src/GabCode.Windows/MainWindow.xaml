@@ -106,7 +106,11 @@
                         <MenuItem Header="_Open Workspace…" Click="OpenWorkspaceButton_Click" AutomationProperties.Name="Open workspace" />
                         <MenuItem Header="_Create Workspace…" Click="CreateWorkspaceButton_Click" AutomationProperties.Name="Create workspace" />
                         <Separator />
+                        <MenuItem Header="_MCP setup…" Click="McpSetup_Click" AutomationProperties.Name="Worktree references MCP setup" />
+                        <Separator />
                         <MenuItem Header="_Settings…" Click="OpenTerminalFontSettings_Click" AutomationProperties.Name="Open terminal font settings" />
+                        <Separator />
+                        <MenuItem Header="E_xit" Click="ExitMenu_Click" AutomationProperties.Name="Exit gabCode" />
                     </MenuItem>
                     <MenuItem Header="_View" AutomationProperties.Name="View">
                         <MenuItem Header="_Refresh Worktrees" InputGestureText="F5" Click="RefreshWorktrees_Click" AutomationProperties.Name="Refresh worktrees" />

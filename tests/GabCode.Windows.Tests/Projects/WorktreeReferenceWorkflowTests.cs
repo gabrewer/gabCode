@@ -14,6 +14,9 @@ public sealed class WorktreeReferenceWorkflowTests
         Assert.Contains("x:Name=\"WorktreeReferencesBar\"", xaml);
         Assert.Contains("x:Name=\"MarkdownReferenceButton\"", xaml);
         Assert.Contains("x:Name=\"IssueReferenceButton\"", xaml);
+        Assert.Contains("Header=\"_MCP setup…\" Click=\"McpSetup_Click\"", xaml);
+        Assert.Contains("Header=\"E_xit\" Click=\"ExitMenu_Click\"", xaml);
+        Assert.DoesNotContain("MCP setup…", File.ReadAllText(Path.Combine(root, "Projects", "WorktreeReferenceMenu.cs")));
         Assert.Contains("Opened=\"ReferenceMenu_Opened\"", xaml);
         Assert.Contains("SubmenuOpened=\"WorktreeReferenceSubmenu_Opened\"", xaml);
         Assert.DoesNotContain("new WorktreeReferencesDialog", code);
