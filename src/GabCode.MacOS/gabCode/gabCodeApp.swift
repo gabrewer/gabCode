@@ -50,6 +50,10 @@ struct gabCodeApp: App {
             TerminalWorkspaceCommands()
         }
 
+        Window("MCP Setup", id: "mcp-setup") {
+            WorktreeMcpSetupView()
+        }
+
         Settings {
             TerminalSettingsView()
                 .environmentObject(fontPreference)

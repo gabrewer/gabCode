@@ -69,6 +69,7 @@ final class WorktreeReferenceStore {
     }
     private let defaults: UserDefaults
     private let fileURL: URL?
+    var observationDirectoryURL: URL? { fileURL?.deletingLastPathComponent() }
     private let beforePersist: () throws -> Void
 
     init(defaults: UserDefaults = .standard, storageFileURL: URL? = nil, beforePersist: @escaping () throws -> Void = {}) {

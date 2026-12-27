@@ -91,6 +91,7 @@ struct TerminalWorkspaceCommands: Commands {
         }
 
         CommandGroup(after: .newItem) {
+            Button("MCP Setup…") { openWindow(id: "mcp-setup") }
             Button("Refresh Worktrees") {
                 guard let keyWindow = NSApp.keyWindow else { return }
                 let windowNumber = (keyWindow.parent ?? keyWindow).windowNumber

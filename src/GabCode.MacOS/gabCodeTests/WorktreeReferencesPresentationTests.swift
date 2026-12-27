@@ -83,6 +83,7 @@ final class WorktreeReferencesPresentationTests: XCTestCase {
         let writer = WorktreeReferenceStore(defaults: defaults, storageFileURL: file)
         let observer = WorktreeReferencesObserver(store: reader, workspaceURL: workspace, worktreeURL: tree)
         defer { observer.stop() }
+        XCTAssertTrue(observer.start())
         let updated = expectation(description: "external atomic file replacement is published")
         let issue = "https://github.com/alpha/repo/issues/42"
         let subscription = observer.$references.dropFirst().sink { refs in

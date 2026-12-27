@@ -1,17 +1,71 @@
 import AppKit
 import SwiftUI
 
+enum WorktreeReferenceCommand: Equatable {
+    case openMarkdown(URL), detachMarkdown(URL), openIssue(URL), detachIssue(URL)
+}
+
+@MainActor
+struct WorktreeReferencesPresentation {
+    struct Item {
+        let identity: URL
+        let label: String
+        let isMissing: Bool
+        let openCommand: WorktreeReferenceCommand?
+        let detachCommand: WorktreeReferenceCommand
+    }
+
+    let markdownItems: [Item]
+    let issueItems: [Item]
+
+    init(references: WorktreeReferences) {
+        let names = references.markdownURLs.map(\.lastPathComponent)
+        markdownItems = references.markdownURLs.map { url in
+            let missing = !WorktreeReferenceLauncher.isExistingMarkdownFile(url)
+            let label = names.filter { $0 == url.lastPathComponent }.count > 1 ? url.path : url.lastPathComponent
+            return Item(identity: url, label: label, isMissing: missing,
+                        openCommand: missing ? nil : .openMarkdown(url), detachCommand: .detachMarkdown(url))
+        }
+        issueItems = references.issues.map { issue in
+            Item(identity: issue.url, label: issue.displayIdentity, isMissing: false,
+                 openCommand: .openIssue(issue.url), detachCommand: .detachIssue(issue.url))
+        }
+    }
+}
+
+/// Only this child view subscribes to cross-process updates. A reference refresh must not
+/// select/recreate the terminal stack or overwrite a sibling sheet's editing state.
+@MainActor
+struct ObservedWorktreeReferencesBar: View {
+    @StateObject private var observer: WorktreeReferencesObserver
+    let onChooseMarkdown: () -> Void
+    let onAddIssue: () -> Void
+    let onCommand: (WorktreeReferenceCommand) -> Void
+
+    init(store: WorktreeReferenceStore, workspace: URL, worktree: URL,
+         onChooseMarkdown: @escaping () -> Void, onAddIssue: @escaping () -> Void,
+         onCommand: @escaping (WorktreeReferenceCommand) -> Void) {
+        _observer = StateObject(wrappedValue: WorktreeReferencesObserver(store: store, workspaceURL: workspace, worktreeURL: worktree))
+        self.onChooseMarkdown = onChooseMarkdown
+        self.onAddIssue = onAddIssue
+        self.onCommand = onCommand
+    }
+
+    var body: some View {
+        WorktreeReferencesBar(references: observer.references, readFailed: observer.readFailed,
+                              onChooseMarkdown: onChooseMarkdown, onAddIssue: onAddIssue, onCommand: onCommand)
+            .onAppear { observer.start() }
+            .onDisappear { observer.stop() }
+    }
+}
+
 @MainActor
 struct WorktreeReferencesBar: View {
     let references: WorktreeReferences
+    var readFailed = false
     let onChooseMarkdown: () -> Void
-    let onReplaceMarkdown: () -> Void
-    let onOpenMarkdown: () -> Void
-    let onRemoveMarkdown: () -> Void
     let onAddIssue: () -> Void
-    let onReplaceIssue: () -> Void
-    let onOpenIssue: () -> Void
-    let onRemoveIssue: () -> Void
+    let onCommand: (WorktreeReferenceCommand) -> Void
 
     var body: some View {
         HStack(spacing: 12) {
@@ -22,6 +76,11 @@ struct WorktreeReferencesBar: View {
             markdownSlot
             Divider().frame(height: 24)
             issueSlot
+            if readFailed {
+                Label("References unavailable", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.red)
+                    .accessibilityLabel("References unavailable. Unable to read saved references.")
+            }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
@@ -32,56 +91,56 @@ struct WorktreeReferencesBar: View {
     }
 
     private var markdownSlot: some View {
-        Group {
-            if let url = references.markdownURL {
-                let missing = !WorktreeReferenceLauncher.isExistingMarkdownFile(url)
-                Menu {
-                    Button("Open") { onOpenMarkdown() }
-                        .disabled(missing)
-                    Button(missing ? "Locate…" : "Replace") { onReplaceMarkdown() }
-                    Button("Remove", role: .destructive) { onRemoveMarkdown() }
-                } label: {
-                    referenceLabel(
-                        text: url.lastPathComponent,
-                        icon: "doc.text",
-                        status: missing ? "Missing" : "Available"
-                    )
+        let items = WorktreeReferencesPresentation(references: references).markdownItems
+        return Menu {
+            ForEach(items, id: \.identity) { item in
+                Button(item.isMissing ? "\(item.label) — Missing" : item.label) {
+                    if let command = item.openCommand { onCommand(command) }
                 }
-                .menuStyle(.borderlessButton)
-                .disabled(false)
-                .accessibilityLabel("Markdown reference")
-                .accessibilityValue("\(url.lastPathComponent), \(missing ? "Missing" : "Available")")
-            } else {
-                Menu {
-                    Button("Choose Markdown…") { onChooseMarkdown() }
-                } label: {
-                    referenceLabel(text: "Markdown", icon: "doc.text", status: "Not assigned")
-                }
-                .menuStyle(.borderlessButton)
-                .accessibilityLabel("Markdown reference")
-                .accessibilityValue("Not assigned")
+                .disabled(item.isMissing)
             }
+            if !items.isEmpty { Divider() }
+            Button("Add Markdown…", action: onChooseMarkdown)
+            if items.contains(where: \.isMissing) {
+                Button("Locate Missing Markdown…", action: onChooseMarkdown)
+            }
+            if !items.isEmpty {
+                Menu("Detach Markdown") {
+                    ForEach(items, id: \.identity) { item in
+                        Button(item.isMissing ? "\(item.label) — Missing" : item.label) { onCommand(item.detachCommand) }
+                    }
+                }
+            }
+        } label: {
+            referenceLabel(text: "Markdown", icon: "doc.text", status: items.isEmpty ? "Not assigned" : "\(items.count)")
         }
+        .menuStyle(.borderlessButton)
+        .accessibilityLabel("Markdown references")
+        .accessibilityValue("\(items.count) references")
         .accessibilityIdentifier("markdown-reference")
     }
 
     private var issueSlot: some View {
-        Group {
-            if let issue = references.issue {
-                Menu {
-                    Button("Open") { onOpenIssue() }
-                    Button("Replace") { onReplaceIssue() }
-                    Button("Remove", role: .destructive) { onRemoveIssue() }
-                } label: {
-                    Text(issue.displayIdentity)
-                }
-            } else {
-                Menu("GitHub issue reference") {
-                    Button("Add issue…") { onAddIssue() }
+        let items = WorktreeReferencesPresentation(references: references).issueItems
+        return Menu {
+            ForEach(items, id: \.identity) { item in
+                Button(item.label) { if let command = item.openCommand { onCommand(command) } }
+            }
+            if !items.isEmpty { Divider() }
+            Button("Add issue…", action: onAddIssue)
+            if !items.isEmpty {
+                Menu("Detach issue") {
+                    ForEach(items, id: \.identity) { item in
+                        Button(item.label) { onCommand(item.detachCommand) }
+                    }
                 }
             }
+        } label: {
+            referenceLabel(text: "GitHub issues", icon: "number", status: items.isEmpty ? "Not assigned" : "\(items.count)")
         }
         .menuStyle(.borderlessButton)
+        .accessibilityLabel("GitHub issue references")
+        .accessibilityValue("\(items.count) references")
         .accessibilityIdentifier("issue-reference")
     }
 
@@ -105,7 +164,8 @@ struct WorktreeReferencesBar: View {
 struct GitHubIssueEntrySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
-    let onAdd: (GitHubIssueReference) -> Void
+    let onAdd: (GitHubIssueReference) -> Bool
+    @State private var saveFailed = false
 
     private var parsed: GitHubIssueReference? { GitHubIssueReference(urlString: text) }
 
@@ -120,13 +180,17 @@ struct GitHubIssueEntrySheet: View {
                     .foregroundStyle(.red)
                     .accessibilityLabel("Invalid GitHub issue URL")
             }
+            if saveFailed {
+                Text("Unable to save this reference. Check the worktree and storage, then retry.")
+                    .foregroundStyle(.red)
+                    .accessibilityLabel("Unable to save this reference")
+            }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
                 Button("Add") {
                     guard let parsed else { return }
-                    onAdd(parsed)
-                    dismiss()
+                    if onAdd(parsed) { dismiss() } else { saveFailed = true }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(parsed == nil)
