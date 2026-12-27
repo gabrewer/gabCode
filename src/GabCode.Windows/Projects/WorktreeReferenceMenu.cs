@@ -7,8 +7,7 @@ namespace GabCode.Windows.Projects;
 internal static class WorktreeReferenceMenu
 {
     internal static void Populate(ItemsControl menu, bool markdown, IReadOnlyList<ReferencePresentationItem> references,
-        Func<Task> add, Func<ReferencePresentationItem, Task> open, Func<ReferencePresentationItem, Task> detach,
-        Action? setup = null)
+        Func<Task> add, Func<ReferencePresentationItem, Task> open, Func<ReferencePresentationItem, Task> detach)
     {
         menu.Items.Clear();
         var detachMenu = new MenuItem { Header = markdown ? "Detach Markdown" : "Detach issue" };
@@ -24,13 +23,6 @@ internal static class WorktreeReferenceMenu
         addItem.Click += async (_, _) => await add();
         menu.Items.Add(addItem);
         if (detachMenu.HasItems) menu.Items.Add(detachMenu);
-        if (setup is not null)
-        {
-            menu.Items.Add(new Separator());
-            var setupItem = new MenuItem { Header = "MCP setup…" };
-            setupItem.Click += (_, _) => setup();
-            menu.Items.Add(setupItem);
-        }
     }
 
     private static MenuItem ReferenceItem(ReferencePresentationItem reference, string action, Func<ReferencePresentationItem, Task> execute)

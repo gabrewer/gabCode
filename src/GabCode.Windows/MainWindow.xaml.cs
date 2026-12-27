@@ -1414,8 +1414,7 @@ public partial class MainWindow : Window
     private async void ReferenceMenu_Opened(object sender, RoutedEventArgs e)
     {
         if (sender is ContextMenu menu)
-            await PopulateReferenceMenuAsync(menu, SelectedReferenceTarget(), () => menu.IsOpen,
-                () => McpSetup_Click(menu, e));
+            await PopulateReferenceMenuAsync(menu, SelectedReferenceTarget(), () => menu.IsOpen);
     }
 
     private async void WorktreeReferenceSubmenu_Opened(object sender, RoutedEventArgs e)
@@ -1426,7 +1425,7 @@ public partial class MainWindow : Window
         await PopulateReferenceMenuAsync(menu, target, () => menu.IsSubmenuOpen);
     }
 
-    private async Task PopulateReferenceMenuAsync(ItemsControl menu, ReferenceTarget? target, Func<bool> isOpen, Action? setup = null)
+    private async Task PopulateReferenceMenuAsync(ItemsControl menu, ReferenceTarget? target, Func<bool> isOpen)
     {
         var markdown = menu.Tag as string == "markdown";
         if (target is null || !CanManageReferences(target.Workspace, target.Worktree))
@@ -1465,7 +1464,7 @@ public partial class MainWindow : Window
             WorktreeReferenceMenu.Populate(menu, markdown, items,
                 () => RunReferenceActionAsync(target, () => AddReferenceAsync(target, markdown)),
                 item => RunReferenceActionAsync(target, () => OpenReferenceAsync(target, item)),
-                item => RunReferenceActionAsync(target, () => DetachReferenceAsync(target, item)), setup);
+                item => RunReferenceActionAsync(target, () => DetachReferenceAsync(target, item)));
     }
 
     private void RequireReferenceTarget(ReferenceTarget target)
@@ -1550,6 +1549,8 @@ public partial class MainWindow : Window
 
     private static bool IsReferenceError(Exception error) =>
         error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or Win32Exception;
+
+    private void ExitMenu_Click(object sender, RoutedEventArgs e) => Close();
 
     private void McpSetup_Click(object sender, RoutedEventArgs e)
     {
