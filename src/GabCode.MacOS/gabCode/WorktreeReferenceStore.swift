@@ -48,7 +48,7 @@ struct WorktreeReferences: Equatable {
 
 enum WorktreeReferenceKind { case markdown, issue }
 enum WorktreeReferenceStatus { case added, alreadyAttached, removed, notAttached }
-enum WorktreeReferenceStoreError: Error { case invalidReference, storageFailure }
+enum WorktreeReferenceStoreError: Error { case invalidReference, unavailableContext, storageFailure }
 
 @MainActor
 final class WorktreeReferenceStore {
@@ -152,13 +152,14 @@ final class WorktreeReferenceStore {
         return result
     }
 
-    private func persist(_ associations: [Key: WorktreeReferences]) throws {
+    private func persist(_ associations: [Key: WorktreeReferences], isContextValid: () -> Bool = { true }) throws {
         let records = associations.map { key, refs in
             Record(workspacePath: key.workspacePath, worktreePath: key.worktreePath,
                    markdownPaths: refs.markdownURLs.map(\.path), issueURLs: refs.issues.map { $0.url.absoluteString })
         }
         let data = try JSONEncoder().encode(records)
         try beforePersist()
+        guard isContextValid() else { throw WorktreeReferenceStoreError.unavailableContext }
         if let fileURL {
             try data.write(to: fileURL, options: .atomic)
         } else {
@@ -174,38 +175,49 @@ final class WorktreeReferenceStore {
         (try? transaction { try load(strict: false)[key(workspaceURL, worktreeURL)] ?? .empty }) ?? .empty
     }
 
-    func strictReferences(for workspaceURL: URL, worktreeURL: URL) throws -> WorktreeReferences {
+    func strictReferences(for workspaceURL: URL, worktreeURL: URL, isContextValid: () -> Bool = { true }) throws -> WorktreeReferences {
         do {
-            return try transaction { try load()[key(workspaceURL, worktreeURL)] ?? .empty }
+            return try transaction {
+                guard isContextValid() else { throw WorktreeReferenceStoreError.unavailableContext }
+                let references = try load()[key(workspaceURL, worktreeURL)] ?? .empty
+                guard isContextValid() else { throw WorktreeReferenceStoreError.unavailableContext }
+                return references
+            }
+        } catch WorktreeReferenceStoreError.unavailableContext {
+            throw WorktreeReferenceStoreError.unavailableContext
         } catch {
             throw WorktreeReferenceStoreError.storageFailure
         }
     }
 
-    private func update<T>(_ workspace: URL, _ worktree: URL,
+    private func update<T>(_ workspace: URL, _ worktree: URL, isContextValid: () -> Bool = { true },
                            _ change: (inout WorktreeReferences) throws -> (T, Bool)) throws -> T {
         do {
             return try transaction {
+                guard isContextValid() else { throw WorktreeReferenceStoreError.unavailableContext }
                 var all = try load()
                 let k = key(workspace, worktree)
                 var refs = all[k] ?? .empty
                 let (result, changed) = try change(&refs)
                 if changed {
                     if refs == .empty { all.removeValue(forKey: k) } else { all[k] = refs }
-                    try persist(all)
+                    try persist(all, isContextValid: isContextValid)
+                } else if !isContextValid() {
+                    throw WorktreeReferenceStoreError.unavailableContext
                 }
                 return result
             }
-        } catch WorktreeReferenceStoreError.invalidReference {
-            throw WorktreeReferenceStoreError.invalidReference
+        } catch let error as WorktreeReferenceStoreError {
+            throw error
         } catch {
             throw WorktreeReferenceStoreError.storageFailure
         }
     }
 
     @discardableResult
-    func addReference(kind: WorktreeReferenceKind, value: String, for workspaceURL: URL, worktreeURL: URL) throws -> WorktreeReferenceStatus {
-        try update(workspaceURL, worktreeURL) { refs in
+    func addReference(kind: WorktreeReferenceKind, value: String, for workspaceURL: URL, worktreeURL: URL,
+                      isContextValid: () -> Bool = { true }) throws -> WorktreeReferenceStatus {
+        try update(workspaceURL, worktreeURL, isContextValid: isContextValid) { refs in
             switch kind {
             case .markdown:
                 guard let url = Self.markdown(value), (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
@@ -223,8 +235,9 @@ final class WorktreeReferenceStore {
     }
 
     @discardableResult
-    func removeReference(kind: WorktreeReferenceKind, value: String, for workspaceURL: URL, worktreeURL: URL) throws -> WorktreeReferenceStatus {
-        try update(workspaceURL, worktreeURL) { refs in
+    func removeReference(kind: WorktreeReferenceKind, value: String, for workspaceURL: URL, worktreeURL: URL,
+                         isContextValid: () -> Bool = { true }) throws -> WorktreeReferenceStatus {
+        try update(workspaceURL, worktreeURL, isContextValid: isContextValid) { refs in
             switch kind {
             case .markdown:
                 guard let url = Self.markdown(value) else { throw WorktreeReferenceStoreError.invalidReference }

@@ -52,6 +52,31 @@ final class WorktreeMcpTests: XCTestCase {
         XCTAssertTrue(try store.strictReferences(for: workspace, worktreeURL: b).markdownURLs.isEmpty)
     }
 
+    func testRevocationAtSaveBoundaryReturnsUnavailableAndPreservesFile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("gabCode MCP race \(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let context = WorktreeMcpContext(workspaceURL: root.appendingPathComponent("workspace"), worktreeURL: root)
+        var live = true
+        let suite = "gabCode.mcp-test.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let file = root.appendingPathComponent("references.json")
+        let normal = WorktreeReferenceStore(defaults: defaults, storageFileURL: file)
+        _ = try normal.addReference(kind: .issue, value: "https://github.com/acme/repo/issues/1", for: context.workspaceURL, worktreeURL: root)
+        let original = try Data(contentsOf: file)
+        let racing = WorktreeReferenceStore(defaults: defaults, storageFileURL: file, beforePersist: { live = false })
+        let server = WorktreeMcpServer(store: racing, resolveContext: { live ? context : nil })
+        _ = try result(server, method: "initialize", params: [
+            "protocolVersion": "2025-06-18", "capabilities": [:], "clientInfo": ["name": "swift-test", "version": "1"]
+        ])
+        _ = server.response(to: Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8))
+        let outcome = try call(server, "add_reference", ["kind": "issue", "value": "https://github.com/acme/repo/issues/2"])
+        XCTAssertEqual(outcome["isError"] as? Bool, true)
+        XCTAssertEqual(try checkedPayload(outcome)["code"] as? String, "unavailable_context")
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
     private func call(_ server: WorktreeMcpServer, _ name: String, _ arguments: [String: Any] = [:]) throws -> [String: Any] {
         try result(server, method: "tools/call", params: ["name": name, "arguments": arguments])
     }

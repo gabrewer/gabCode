@@ -111,7 +111,8 @@ struct WorkspaceProjectView: View {
                         } else {
                             WorkspaceTerminalStackView(
                                 registry: terminalRegistry,
-                                selectedPath: activePath
+                                selectedPath: activePath,
+                                bindingWorkspace: isRecognizedWorktree(activePath) ? controller.activeDescriptorURL : nil
                             )
                         }
                     }
@@ -931,7 +932,7 @@ struct WorkspaceProjectView: View {
             review.deactivate()
             return
         }
-        terminalRegistry.presentation(for: path).reviewMainBranch = descriptor.mainBranch
+        presentation(for: path).reviewMainBranch = descriptor.mainBranch
         review.activate(worktree: path, mainBranch: descriptor.mainBranch)
         review.observeSelectedWorktree()
         review.requestRefresh()
@@ -961,7 +962,7 @@ struct WorkspaceProjectView: View {
     }
 
     private func presentation(for path: URL) -> TerminalWorkspacePresentation {
-        terminalRegistry.presentation(for: path)
+        terminalRegistry.presentation(for: path, bindingWorkspace: isRecognizedWorktree(path) ? controller.activeDescriptorURL : nil)
     }
 
     private var recoveryHeading: String {

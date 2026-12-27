@@ -52,6 +52,8 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
     private static let forcedShutdownTimeout = Duration.seconds(2)
 
     private let workingDirectory: URL
+    private let bindingWorkspace: URL?
+    private var mcpBinding: WorktreeMcpBinding?
     private let environment: [String: String]
     private let processGroupSignaler: (pid_t, Int32) -> Void
     /// Optional test-controlled suspension after forkpty, before process identity is published.
@@ -101,6 +103,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
 
     init(
         workingDirectory: URL,
+        bindingWorkspace: URL? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         font: NSFont = NSFont.monospacedSystemFont(ofSize: TerminalFontSelection.defaultPointSize, weight: .regular),
         processGroupSignaler: @escaping (pid_t, Int32) -> Void = { processGroup, signal in
@@ -109,6 +112,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
         afterFork: (@MainActor (pid_t) async -> Void)? = nil
     ) {
         self.workingDirectory = workingDirectory
+        self.bindingWorkspace = bindingWorkspace
         self.environment = environment
         self.configuredFont = font
         self.processGroupSignaler = processGroupSignaler
@@ -152,7 +156,12 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
         startupInProgress = true
         startupStopRequested = false
         hostedProcessTerminationRequested = false
-        defer { finishStartup() }
+        defer {
+            if state != .ready { revokeMcpBinding() }
+            finishStartup()
+        }
+        revokeMcpBinding()
+        mcpBinding = bindingWorkspace.flatMap { WorktreeMcpBinding(workspace: $0, worktree: workingDirectory, environment: environment) }
 
         state = .starting
         self.shellSelection = shellSelection
@@ -192,6 +201,10 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
         guard !startupStopRequested else {
             state = .closing
             throw TerminalSessionError.launchCancelled
+        }
+        if let mcpBinding {
+            do { try mcpBinding.publish(shellPID: pid) }
+            catch { revokeMcpBinding() } // Terminal remains usable; MCP fails closed.
         }
         state = .ready
     }
@@ -240,6 +253,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
     }
 
     func stop(gracePeriod: Duration) async -> TerminalShutdownResult {
+        revokeMcpBinding()
         if startupInProgress {
             startupStopRequested = true
             state = .closing
@@ -304,6 +318,7 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
+        revokeMcpBinding()
         if state != .closing && state != .closed {
             state = .exited
         }
@@ -416,9 +431,15 @@ final class TerminalSession: NSObject, ObservableObject, LocalProcessTerminalVie
         return values?.isRegularFile == true && access(path, X_OK) == 0
     }
 
+    private func revokeMcpBinding() {
+        mcpBinding?.revoke()
+        mcpBinding = nil
+    }
+
     private func childEnvironment() -> [String] {
         var merged = ProcessInfo.processInfo.environment
         merged.merge(environment) { _, supplied in supplied }
+        merged[WorktreeMcpBinding.environmentKey] = mcpBinding?.token
         merged["TERM"] = "xterm-256color"
         return merged.map { "\($0.key)=\($0.value)" }.sorted()
     }
