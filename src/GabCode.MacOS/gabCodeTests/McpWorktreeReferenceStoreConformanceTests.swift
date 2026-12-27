@@ -7,9 +7,8 @@ import XCTest
 // removeReference(...) throw on validation/storage errors and return a status
 // (.added, .alreadyAttached, .removed, .notAttached). Values are absolute
 // Markdown paths or issue URLs. references(...) returns markdownURLs and issues.
-// init(defaults:beforePersist:) calls the throwing hook immediately before a
-// persistent write; a thrown error must abort the entire mutation. This hook is
-// deliberately only a failure injection point, not a replacement store.
+// Use the native file transaction with an isolated location. The throwing
+// hook injects a failure immediately before the atomic replacement.
 @MainActor
 final class McpWorktreeReferenceStoreConformanceTests: XCTestCase {
     private struct Fixture: Decodable {
@@ -92,8 +91,9 @@ final class McpWorktreeReferenceStoreConformanceTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var failNext = false
+        let storage = root.appendingPathComponent("preferences/references.json")
         func makeStore() -> WorktreeReferenceStore {
-            WorktreeReferenceStore(defaults: defaults, beforePersist: {
+            WorktreeReferenceStore(defaults: defaults, storageFileURL: storage, beforePersist: {
                 if failNext { failNext = false; throw CocoaError(.fileWriteNoPermission) }
             })
         }

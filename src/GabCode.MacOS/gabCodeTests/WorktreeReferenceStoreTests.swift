@@ -147,6 +147,36 @@ final class WorktreeReferenceStoreTests: XCTestCase {
         XCTAssertEqual(store.references(for: workspace, worktreeURL: retainedWorktree).markdownURL, retainedMarkdown.standardizedFileURL)
     }
 
+    func testNativeCaseInsensitiveFileIdentityForAddAndRemoval() throws {
+        let defaults = makeIsolatedDefaults()
+        let store = WorktreeReferenceStore(defaults: defaults)
+        let file = try makeMarkdownFile(named: "MixedCase.md")
+        let alternate = file.deletingLastPathComponent().appendingPathComponent("mixedcase.md")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: alternate.path), "Requires a case-insensitive test volume")
+        let workspace = file.deletingLastPathComponent().appendingPathComponent("workspace")
+        let tree = file.deletingLastPathComponent()
+        XCTAssertEqual(try store.addReference(kind: .markdown, value: file.path, for: workspace, worktreeURL: tree), .added)
+        XCTAssertEqual(try store.addReference(kind: .markdown, value: alternate.path, for: workspace, worktreeURL: tree), .alreadyAttached)
+        XCTAssertEqual(try store.removeReference(kind: .markdown, value: alternate.path, for: workspace, worktreeURL: tree), .removed)
+        XCTAssertTrue(store.references(for: workspace, worktreeURL: tree).markdownURLs.isEmpty)
+    }
+
+    func testFileBackedStorePersistsAndReportsCorruptReadWithoutOverwriting() throws {
+        let defaults = makeIsolatedDefaults()
+        let file = try makeMarkdownFile(named: "file-backed.md")
+        let directory = file.deletingLastPathComponent()
+        let storage = directory.appendingPathComponent("references.json")
+        let store = WorktreeReferenceStore(defaults: defaults, storageFileURL: storage)
+        XCTAssertEqual(try store.addReference(kind: .markdown, value: file.path, for: directory, worktreeURL: directory), .added)
+        let second = WorktreeReferenceStore(defaults: defaults, storageFileURL: storage)
+        XCTAssertEqual(try second.strictReferences(for: directory, worktreeURL: directory).markdownURLs, [file])
+        let corrupt = Data("{broken".utf8)
+        try corrupt.write(to: storage)
+        XCTAssertThrowsError(try second.strictReferences(for: directory, worktreeURL: directory))
+        XCTAssertThrowsError(try second.addReference(kind: .markdown, value: file.path, for: directory, worktreeURL: directory))
+        XCTAssertEqual(try Data(contentsOf: storage), corrupt)
+    }
+
     private func makeIsolatedDefaults() -> UserDefaults {
         let suiteName = "gabCode.WorktreeReferenceStoreTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
