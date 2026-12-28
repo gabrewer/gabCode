@@ -344,6 +344,7 @@ internal sealed class ConptyTerminalConnection : ITerminalConnection, IAsyncDisp
         try
         {
             var exitCode = await Task.Run(() => nativeSession.WaitForExit()).ConfigureAwait(false);
+            nativeSession.RevokeJob();
             completion.TrySetResult(exitCode);
             if (State is TerminalSessionState.Running or TerminalSessionState.Starting)
             {
@@ -893,6 +894,16 @@ internal sealed class ConptyTerminalConnection : ITerminalConnection, IAsyncDisp
             }
             catch (ObjectDisposedException)
             {
+            }
+        }
+
+        internal void RevokeJob()
+        {
+            lock (disposeSync)
+            {
+                TerminateJob();
+                job?.Dispose();
+                job = null;
             }
         }
 
