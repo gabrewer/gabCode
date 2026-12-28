@@ -45,6 +45,42 @@ public sealed class TerminalMcpJobBindingTests
         finally { Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public async Task Root_shell_exit_revokes_binding_and_terminates_job_owned_descendant()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "gabCode MCP exit Ω " + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            await using var connection = Shell(Path.Combine(root, "project.gabcode-workspace"), root);
+            var childSeen = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var text = new System.Text.StringBuilder();
+            connection.TerminalOutput += (_, output) =>
+            {
+                lock (text)
+                {
+                    text.Append(output.Data);
+                    var match = System.Text.RegularExpressions.Regex.Match(text.ToString(), @"MCP_CHILD=(\d+)");
+                    if (match.Success) childSeen.TrySetResult(int.Parse(match.Groups[1].Value));
+                }
+            };
+            await connection.StartAsync();
+            var binding = connection.McpBinding!;
+            await connection.WriteInputAsync("powershell -NoProfile -Command \"$p=Start-Process -FilePath $env:ComSpec -ArgumentList '/d /c timeout /t 120 > nul' -PassThru; Write-Output ('MCP_CHILD='+$p.Id)\"\r");
+            var childId = await childSeen.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            using var child = System.Diagnostics.Process.GetProcessById(childId);
+            Assert.True(TerminalMcpJobBinding.VerifyDescriptor(binding.Descriptor, childId));
+            await connection.WriteInputAsync("exit\r");
+            await connection.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.False(binding.IsLive);
+            Assert.False(TerminalMcpJobBinding.VerifyDescriptor(binding.Descriptor, childId));
+            await connection.CloseAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.Null(connection.Failure);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     private static ConptyTerminalConnection Shell(string workspace, string worktree) => new(new TerminalProcessOptions(
         Environment.GetEnvironmentVariable("ComSpec")!, "/d /q", worktree, TimeSpan.FromSeconds(2), workspacePath: workspace));
 }
